@@ -1,6 +1,6 @@
+use ratatui::style::Color;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use ratatui::style::Color;
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Theme {
@@ -12,33 +12,59 @@ pub struct Theme {
     pub selected_bg: String,
     // NEW — прозрачность и ambient
     #[serde(default)]
-    pub transparent_panels: bool,      
+    pub transparent_panels: bool,
     #[serde(default)]
-    pub transparent_visualizer: bool,  
+    pub transparent_visualizer: bool,
     #[serde(default = "default_ambient_count")]
-    pub ambient_count: usize,          
+    pub ambient_count: usize,
 }
 
-fn default_ambient_count() -> usize { 200 }
+fn default_ambient_count() -> usize {
+    200
+}
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct AppConfig {
     pub download_dir: String,
     pub viz_mode: usize,
+    pub crossfade_duration: f64,
     pub theme: Theme,
     pub ambient_effect: bool,
+    #[serde(default = "default_panel_weights")]
+    pub panel_weights: [u16; 4],
+    #[serde(default = "default_volume_fn")]
+    pub default_volume: i64,
+    #[serde(default = "default_true")]
+    pub enable_gapless_audio: bool,
+}
+
+fn default_true() -> bool { true }
+
+fn default_volume_fn() -> i64 {100}
+
+fn default_panel_weights() -> [u16; 4] {
+    [25, 25, 20, 30]
 }
 
 impl Default for AppConfig {
     /// Дефолтные настройки при первом запуске
     fn default() -> Self {
         let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-        let download_dir = home.join("Music").join("fishpot").to_string_lossy().to_string();
-        
+        let download_dir = home
+            .join("Music")
+            .join("fishpot")
+            .to_string_lossy()
+            .to_string();
+
         Self {
             download_dir,
             viz_mode: 0,
             ambient_effect: false,
+            crossfade_duration: 0.0,
+            panel_weights: [25, 25, 20, 30],
+            default_volume: 100,
+            enable_gapless_audio: true,
+
             theme: Theme {
                 bg_color: "#1a1b26".to_string(),
                 active_border: "#7aa2f7".to_string(),
@@ -49,7 +75,7 @@ impl Default for AppConfig {
                 transparent_panels: false,
                 transparent_visualizer: false,
                 ambient_count: 200,
-            }
+            },
         }
     }
 }
@@ -83,6 +109,18 @@ impl AppConfig {
         }
 
         default_config
+    }
+
+    pub fn save(&self) {
+        let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+        let config_path = home.join(".config").join("fishpot").join("config.toml");
+        
+        if let Some(parent) = config_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(toml_str) = toml::to_string_pretty(self) {
+            let _ = std::fs::write(&config_path, toml_str);
+        }
     }
 }
 

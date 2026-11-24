@@ -1,5 +1,4 @@
-/// Загружает текст песни с lrclib.net.
-/// Сначала пытаемся получить синхронизированный (караоке), если нет — обычный текст.
+/// Загружает текст песни с lrclib.net
 pub fn fetch_lyrics(title: &str) -> Result<Vec<(f64, String)>, String> {
     let query = urlencoding::encode(title);
     let url = format!("https://lrclib.net/api/search?q={}", query);
@@ -16,7 +15,9 @@ pub fn fetch_lyrics(title: &str) -> Result<Vec<(f64, String)>, String> {
             if let Some(synced) = item["syncedLyrics"].as_str() {
                 if !synced.is_empty() {
                     let parsed = parse_lrc(synced);
-                    if !parsed.is_empty() { return Ok(parsed); }
+                    if !parsed.is_empty() {
+                        return Ok(parsed);
+                    }
                 }
             }
             if let Some(plain) = item["plainLyrics"].as_str() {
@@ -30,16 +31,18 @@ pub fn fetch_lyrics(title: &str) -> Result<Vec<(f64, String)>, String> {
 }
 
 fn parse_lrc(lrc: &str) -> Vec<(f64, String)> {
-    // Примерное количество строк для уменьшения реаллокаций.
+    // Примерное количество строк для уменьшения реаллокаций
     let mut result = Vec::with_capacity(lrc.lines().count());
-    
+
     for line in lrc.lines() {
         let line = line.trim();
-        if line.is_empty() { continue; }
-        
+        if line.is_empty() {
+            continue;
+        }
+
         let mut rest = line;
         let mut times = Vec::new();
-        
+
         // В одной строке может быть несколько таймкодов: [00:12.34][00:15.00] Текст
         while rest.starts_with('[') {
             if let Some(end) = rest.find(']') {
@@ -51,15 +54,19 @@ fn parse_lrc(lrc: &str) -> Vec<(f64, String)> {
                     times.push(min * 60.0 + sec);
                 }
                 rest = &rest[end + 1..];
-            } else { break; }
+            } else {
+                break;
+            }
         }
-        
+
         if !times.is_empty() {
             let text = rest.trim().to_string();
-            for t in times { result.push((t, text.clone())); }
+            for t in times {
+                result.push((t, text.clone()));
+            }
         }
     }
-    
+
     result.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     result
 }
