@@ -1973,3 +1973,794 @@ pub fn draw_cosmic_pulse(
         }
     }
 }
+
+pub fn draw_heart(
+    canvas: &mut [(u8, Color)],
+    w: usize,
+    h: usize,
+    t: f64,
+    bass: f64,
+    mid: f64,
+    treble: f64,
+) {
+    if w < 4 || h < 4 {
+        return;
+    }
+
+    let (cx, cy) = (w as f64 / 2.0, h as f64 / 2.0);
+
+    let bass = bass.clamp(0.0, 1.0);
+    let mid = mid.clamp(0.0, 1.0);
+    let treble = treble.clamp(0.0, 1.0);
+
+    let size = (w.min(h) as f64 * 0.39).max(2.0);
+
+    let pulse = 1.0
+        + bass * 0.075
+        + (t * 2.0).sin() * 0.018
+        + (t * 4.0).sin() * mid * 0.012;
+
+    let hash = |n: f64| -> f64 {
+        let v = (n * 127.1 + 311.7).sin() * 43758.5453;
+        v - v.floor()
+    };
+
+    for layer in 0..9 {
+        let lf = layer as f64;
+
+        for i in 0..420 {
+            let fi = i as f64;
+
+            let angle = hash(fi * 1.37 + lf * 91.0)
+                * std::f64::consts::TAU;
+
+            let radius = size * (
+                0.65 + hash(fi * 2.71 + lf * 17.0) * 1.45
+            );
+
+            let drift = t * (0.025 + lf * 0.004);
+
+            let wave = (angle * 3.0 + t * 0.25 + lf).sin();
+
+            let x = cx + (angle + drift).cos() * radius
+                + wave * size * 0.08;
+
+            let y = cy + (angle + drift).sin() * radius * 0.85;
+
+            let intensity = (
+                hash(fi + lf * 500.0) * 0.55
+                + wave.abs() * 0.45
+            ).clamp(0.0, 1.0);
+
+            let color = match layer % 6 {
+                0 => Color::Rgb(
+                    (65.0 + intensity * 120.0) as u8,
+                    (8.0 + intensity * 35.0) as u8,
+                    (65.0 + intensity * 100.0) as u8,
+                ),
+                1 => Color::Rgb(
+                    (105.0 + intensity * 130.0) as u8,
+                    (12.0 + intensity * 35.0) as u8,
+                    (90.0 + intensity * 100.0) as u8,
+                ),
+                2 => Color::Rgb(
+                    (45.0 + intensity * 80.0) as u8,
+                    (25.0 + intensity * 50.0) as u8,
+                    (120.0 + intensity * 110.0) as u8,
+                ),
+                3 => Color::Rgb(
+                    (150.0 + intensity * 100.0) as u8,
+                    (25.0 + intensity * 65.0) as u8,
+                    (90.0 + intensity * 100.0) as u8,
+                ),
+                4 => Color::Rgb(
+                    (35.0 + intensity * 65.0) as u8,
+                    (35.0 + intensity * 70.0) as u8,
+                    (120.0 + intensity * 120.0) as u8,
+                ),
+                _ => Color::Rgb(
+                    (110.0 + intensity * 100.0) as u8,
+                    (35.0 + intensity * 80.0) as u8,
+                    (105.0 + intensity * 100.0) as u8,
+                ),
+            };
+
+            plot(canvas, w, h, x as i32, y as i32, color);
+        }
+    }
+
+    for i in 0..1100 {
+        let fi = i as f64;
+
+        let x = (hash(fi * 1.37 + 10.0) * w as f64) as i32;
+        let y = (hash(fi * 2.71 + 50.0) * h as f64) as i32;
+
+        let twinkle = (t * (0.8 + hash(fi) * 2.5)
+            + fi * 3.1).sin();
+
+        let brightness = (twinkle * 0.5 + 0.5)
+            * (0.45 + hash(fi + 100.0) * 0.55);
+
+        let color = if brightness > 0.94 {
+            Color::Rgb(255, 245, 255)
+        } else if brightness > 0.82 {
+            Color::Rgb(255, 155, 210)
+        } else if brightness > 0.65 {
+            Color::Rgb(180, 100, 230)
+        } else if brightness > 0.45 {
+            Color::Rgb(90, 75, 160)
+        } else {
+            Color::Rgb(45, 45, 105)
+        };
+
+        plot(canvas, w, h, x, y, color);
+
+        if brightness > 0.94 {
+            plot(canvas, w, h, x - 1, y,
+                Color::Rgb(180, 100, 180));
+            plot(canvas, w, h, x + 1, y,
+                Color::Rgb(180, 100, 180));
+            plot(canvas, w, h, x, y - 1,
+                Color::Rgb(180, 100, 180));
+            plot(canvas, w, h, x, y + 1,
+                Color::Rgb(180, 100, 180));
+        }
+    }
+
+    for i in 0..24 {
+        let fi = i as f64;
+
+        let angle = hash(fi * 9.3) * std::f64::consts::TAU;
+        let radius = size * (1.1 + hash(fi * 4.1) * 1.2);
+
+        let x = cx + angle.cos() * radius;
+        let y = cy + angle.sin() * radius * 0.85;
+
+        let sparkle = (t * 1.8 + fi).sin().abs();
+
+        let color = if sparkle > 0.75 {
+            Color::Rgb(255, 220, 155)
+        } else {
+            Color::Rgb(255, 100, 180)
+        };
+
+        let px = x as i32;
+        let py = y as i32;
+
+        plot(canvas, w, h, px, py, color);
+
+        if sparkle > 0.8 {
+            draw_line(
+                canvas, w, h,
+                px - 2, py,
+                px + 2, py,
+                Color::Rgb(180, 90, 170),
+            );
+            draw_line(
+                canvas, w, h,
+                px, py - 2,
+                px, py + 2,
+                Color::Rgb(180, 90, 170),
+            );
+        }
+    }
+
+    for i in 0..12 {
+        let fi = i as f64;
+
+        let angle = fi * 2.399 + t * 0.12;
+        let radius = size * (1.15 + hash(fi * 3.7) * 0.65);
+
+        let hx = cx + angle.cos() * radius;
+        let hy = cy + angle.sin() * radius * 0.85;
+
+        let scale = 1.5 + hash(fi * 5.1) * 1.5;
+
+        for step in 0..32 {
+            let a = step as f64 / 32.0
+                * std::f64::consts::TAU;
+
+            let sx = 16.0 * a.sin().powi(3);
+            let sy = 13.0 * a.cos()
+                - 5.0 * (2.0 * a).cos()
+                - 2.0 * (3.0 * a).cos()
+                - (4.0 * a).cos();
+
+            let x = hx + sx / 16.0 * scale;
+            let y = hy - sy / 16.0 * scale;
+
+            plot(
+                canvas, w, h,
+                x as i32, y as i32,
+                Color::Rgb(255, 85, 155),
+            );
+        }
+    }
+
+    for i in 0..350 {
+        let fi = i as f64;
+
+        let angle = hash(fi * 2.13) * std::f64::consts::TAU;
+        let radius = size * (0.95 + hash(fi * 3.7) * 0.75);
+
+        let drift = t * (0.08 + hash(fi) * 0.15);
+
+        let x = cx + (angle + drift).cos() * radius;
+        let y = cy + (angle + drift).sin() * radius * 0.9;
+
+        let brightness = (t * 1.4 + fi).sin().abs();
+
+        let color = if brightness > 0.9 && treble > 0.2 {
+            Color::Rgb(255, 110, 145)
+        } else if i % 4 == 0 {
+            Color::Rgb(100, 25, 55)
+        } else {
+            Color::Rgb(42, 15, 38)
+        };
+
+        plot(canvas, w, h, x as i32, y as i32, color);
+    }
+
+    let grid = 0.035;
+    let mut index = 0.0;
+
+    let mut gy = -1.15;
+
+    while gy <= 1.15 {
+        let mut gx = -1.15;
+
+        while gx <= 1.15 {
+            let x = gx;
+            let y = gy;
+
+            let a = x * x + y * y - 1.0;
+            let equation = a * a * a - x * x * y * y * y;
+
+            if equation <= 0.0 {
+                let noise = hash(index * 1.73);
+
+                let jitter_x = (noise - 0.5) * 0.018;
+                let jitter_y = (hash(index * 2.91) - 0.5) * 0.018;
+
+                let local_x = gx + jitter_x;
+                let local_y = gy + jitter_y;
+
+                let distance = (gx * gx + gy * gy).sqrt();
+
+                let wave = (distance * 13.0 - t * 3.0
+                    + (gx * 5.0).sin()).sin();
+
+                let energy = (
+                    0.55
+                    + wave * 0.12
+                    + noise * 0.22
+                    + bass * 0.18
+                ).clamp(0.0, 1.0);
+
+                let px = cx
+                    + local_x * size * 1.15 * pulse;
+
+                let py = cy
+                    - local_y * size * 1.05 * pulse;
+
+                let color = if distance < 0.22 {
+                    Color::Rgb(
+                        255,
+                        (110.0 + energy * 100.0) as u8,
+                        (140.0 + energy * 110.0) as u8,
+                    )
+                } else if energy > 0.82 {
+                    Color::Rgb(255, 65, 105)
+                } else if energy > 0.60 {
+                    Color::Rgb(
+                        220,
+                        (25.0 + energy * 35.0) as u8,
+                        (65.0 + energy * 55.0) as u8,
+                    )
+                } else if energy > 0.40 {
+                    Color::Rgb(155, 18, 53)
+                } else {
+                    Color::Rgb(85, 12, 42)
+                };
+
+                plot(
+                    canvas,
+                    w,
+                    h,
+                    px as i32,
+                    py as i32,
+                    color,
+                );
+
+                // Additional luminous particles.
+                if noise > 0.91 {
+                    plot(
+                        canvas,
+                        w,
+                        h,
+                        px as i32 + 1,
+                        py as i32,
+                        Color::Rgb(255, 95, 130),
+                    );
+                }
+
+                // Bright center sparks.
+                if distance < 0.32 && noise > 0.7 {
+                    plot(
+                        canvas,
+                        w,
+                        h,
+                        px as i32,
+                        py as i32 - 1,
+                        Color::Rgb(255, 175, 190),
+                    );
+                }
+            }
+
+            gx += grid;
+            index += 1.0;
+        }
+
+        gy += grid;
+    }
+
+    for layer in 0..4 {
+        let lf = layer as f64;
+
+        let scale = 1.0 + lf * 0.018;
+        let mut previous: Option<(i32, i32)> = None;
+
+        for i in 0..=500 {
+            let angle = i as f64 / 500.0
+                * std::f64::consts::TAU;
+
+            // Parametric heart curve.
+            let sx = 16.0 * angle.sin().powi(3);
+
+            let sy = 13.0 * angle.cos()
+                - 5.0 * (angle * 2.0).cos()
+                - 2.0 * (angle * 3.0).cos()
+                - (angle * 4.0).cos();
+
+            let x = cx
+                + sx / 17.0 * size * 1.15 * pulse * scale;
+
+            let y = cy
+                - sy / 17.0 * size * 1.05 * pulse * scale;
+
+            let px = x as i32;
+            let py = y as i32;
+
+            if let Some((old_x, old_y)) = previous {
+                let color = match layer {
+                    0 => Color::Rgb(255, 90, 125),
+                    1 => Color::Rgb(210, 35, 85),
+                    2 => Color::Rgb(115, 15, 55),
+                    _ => Color::Rgb(55, 10, 35),
+                };
+
+                if i % 2 == 0 || layer == 0 {
+                    draw_line(
+                        canvas,
+                        w,
+                        h,
+                        old_x,
+                        old_y,
+                        px,
+                        py,
+                        color,
+                    );
+                }
+            }
+
+            previous = Some((px, py));
+        }
+    }
+
+    for ring in 0..5 {
+        let rf = ring as f64;
+
+        let radius = size * (0.16 + rf * 0.105);
+        let mut previous: Option<(i32, i32)> = None;
+
+        for i in 0..=160 {
+            let angle = i as f64 / 160.0
+                * std::f64::consts::TAU;
+
+            let distortion = (angle * 5.0 + t * 2.5).sin()
+                * bass * 0.045;
+
+            let wave = (angle * 8.0 - t * 3.0).sin()
+                * mid * 0.025;
+
+            let r = radius * (1.0 + distortion + wave);
+
+            let x = cx + angle.cos() * r;
+            let y = cy + angle.sin() * r * 0.8;
+
+            let px = x as i32;
+            let py = y as i32;
+
+            if let Some((old_x, old_y)) = previous {
+                let color = if ring == 0 {
+                    Color::Rgb(255, 155, 175)
+                } else if ring < 3 {
+                    Color::Rgb(210, 40, 90)
+                } else {
+                    Color::Rgb(115, 15, 55)
+                };
+
+                draw_line(
+                    canvas,
+                    w,
+                    h,
+                    old_x,
+                    old_y,
+                    px,
+                    py,
+                    color,
+                );
+            }
+
+            previous = Some((px, py));
+        }
+    }
+
+    for orbit in 0..3 {
+        let radius = size * (1.15 + orbit as f64 * 0.13);
+
+        let tilt = match orbit {
+            0 => 0.35,
+            1 => 0.85,
+            _ => 1.3,
+        };
+
+        let mut previous: Option<(i32, i32)> = None;
+
+        for i in 0..=180 {
+            let angle = i as f64 / 180.0
+                * std::f64::consts::TAU;
+
+            let wobble = (angle * 5.0 + t * 1.5).sin()
+                * bass * 0.025;
+
+            let r = radius * (1.0 + wobble);
+
+            let x = cx + (angle + t * 0.08).cos() * r;
+            let y = cy
+                + (angle + t * 0.08).sin() * r * tilt;
+
+            let px = x as i32;
+            let py = y as i32;
+
+            if let Some((old_x, old_y)) = previous {
+                if i % 2 == 0 {
+                    draw_line(
+                        canvas,
+                        w,
+                        h,
+                        old_x,
+                        old_y,
+                        px,
+                        py,
+                        Color::Rgb(65, 15, 48),
+                    );
+                }
+            }
+
+            previous = Some((px, py));
+        }
+    }
+
+    for i in 0..55 {
+        let fi = i as f64;
+
+        let angle = fi * 2.399 + t * (0.3 + treble * 0.5);
+
+        let radius = size * (
+            0.9 + hash(fi * 1.7) * 0.75
+        );
+
+        let x = cx + angle.cos() * radius;
+        let y = cy + angle.sin() * radius * 0.8;
+
+        let pulse_spark = (t * 2.0 + fi).sin().abs();
+
+        let px = x as i32;
+        let py = y as i32;
+
+        let color = if pulse_spark > 0.8 {
+            Color::Rgb(255, 175, 195)
+        } else if i % 3 == 0 {
+            Color::Rgb(255, 55, 105)
+        } else {
+            Color::Rgb(130, 25, 65)
+        };
+
+        plot(canvas, w, h, px, py, color);
+
+        if pulse_spark > 0.85 {
+            draw_line(
+                canvas,
+                w,
+                h,
+                px - 2,
+                py,
+                px + 2,
+                py,
+                Color::Rgb(180, 45, 85),
+            );
+
+            draw_line(
+                canvas,
+                w,
+                h,
+                px,
+                py - 2,
+                px,
+                py + 2,
+                Color::Rgb(180, 45, 85),
+            );
+        }
+    }
+
+    let core_r = size * 0.12 * (1.0 + bass * 0.4);
+
+    for ring in 0..8 {
+        let rf = ring as f64;
+        let radius = core_r * (0.15 + rf * 0.16);
+
+        let mut previous: Option<(i32, i32)> = None;
+
+        for i in 0..=80 {
+            let angle = i as f64 / 80.0
+                * std::f64::consts::TAU;
+
+            let wave = (angle * 5.0 + t * 4.0).sin()
+                * mid * 0.08;
+
+            let r = radius * (1.0 + wave);
+
+            let x = cx + r * angle.cos();
+            let y = cy + r * angle.sin();
+
+            let px = x as i32;
+            let py = y as i32;
+
+            if let Some((old_x, old_y)) = previous {
+                let color = if ring < 2 || treble > 0.85 {
+                    Color::Rgb(255, 210, 220)
+                } else if ring < 5 {
+                    Color::Rgb(255, 75, 125)
+                } else {
+                    Color::Rgb(180, 25, 80)
+                };
+
+                draw_line(
+                    canvas,
+                    w,
+                    h,
+                    old_x,
+                    old_y,
+                    px,
+                    py,
+                    color,
+                );
+            }
+
+            previous = Some((px, py));
+        }
+    }
+
+    for i in 0..16 {
+        let fi = i as f64;
+
+        let angle = fi * 2.399 + t * 0.7;
+        let radius = size * (
+            0.08 + hash(fi * 3.1) * 0.32
+        );
+
+        let x = cx + angle.cos() * radius;
+        let y = cy + angle.sin() * radius;
+
+        let brightness = (t * 2.5 + fi).sin().abs();
+
+        let px = x as i32;
+        let py = y as i32;
+
+        let color = if brightness > 0.75 {
+            Color::Rgb(255, 220, 230)
+        } else {
+            Color::Rgb(255, 95, 145)
+        };
+
+        plot(canvas, w, h, px, py, color);
+    }
+
+    let beat_phase = (t * 1.35).rem_euclid(1.0);
+    let beat_a = (-((beat_phase - 0.08) / 0.035).powi(2)).exp();
+    let beat_b = (-((beat_phase - 0.19) / 0.045).powi(2)).exp() * 0.72;
+    let heartbeat = (beat_a + beat_b).clamp(0.0, 1.0);
+
+    for ring in 0..3 {
+        let phase = (t * 0.42 + ring as f64 * 0.333).fract();
+        let radius = size * (0.18 + phase * 1.25);
+        let alpha = (1.0 - phase) * (0.18 + bass * 0.48 + heartbeat * 0.22);
+        let mut previous: Option<(i32, i32)> = None;
+
+        for step in 0..=180 {
+            let a = step as f64 / 180.0 * std::f64::consts::TAU;
+            let wobble = (a * 7.0 + t * 2.0).sin() * (1.0 + mid) * 0.012;
+            let r = radius * (1.0 + wobble);
+            let x = cx + a.cos() * r;
+            let y = cy + a.sin() * r * 0.72;
+            let point = (x as i32, y as i32);
+
+            if let Some((ox, oy)) = previous {
+                if step % 2 == 0 {
+                    let color = if ring == 0 {
+                        Color::Rgb(255, 135, 205)
+                    } else {
+                        Color::Rgb(145, 55, 155)
+                    };
+                    if (step + ring * 11) % 5 != 0 {
+                        draw_line(canvas, w, h, ox, oy, point.0, point.1, color);
+                    }
+                }
+            }
+            previous = Some(point);
+        }
+        let _ = alpha; // Интенсивность можно подключить, если plot поддерживает alpha
+    }
+
+    for i in 0..34 {
+        let fi = i as f64;
+        let seed = fi * 17.31;
+
+        // Каждая частица имеет собственную скорость и фазу.
+        let fall_speed = 0.10 + hash(seed + 2.0) * 0.24;
+        let fall = (t * fall_speed + hash(seed + 3.0)).fract();
+        let drift = (t * (0.55 + hash(seed + 4.0)) + seed).sin() * size * 0.10;
+
+        let x = hash(seed + 5.0) * w as f64 + drift;
+        let y = fall * h as f64;
+        let rotation = t * 1.7 + seed;
+
+        let petal_w = 1.0 + hash(seed + 6.0) * 2.0;
+        let px = x + rotation.cos() * petal_w;
+        let py = y + rotation.sin() * petal_w * 0.55;
+
+        let color = if i % 3 == 0 {
+            Color::Rgb(255, 150, 205)
+        } else if i % 3 == 1 {
+            Color::Rgb(225, 65, 145)
+        } else {
+            Color::Rgb(175, 55, 135)
+        };
+
+        plot(canvas, w, h, px as i32, py as i32, color);
+        if i % 4 == 0 {
+            plot(
+                canvas, w, h,
+                (px + 1.0) as i32, (py - 1.0) as i32,
+                Color::Rgb(255, 205, 230),
+            );
+        }
+    }
+
+    for i in 0..7 {
+        let fi = i as f64;
+        let period = 5.0 + hash(fi + 80.0) * 5.0;
+        let progress = (t / period + hash(fi + 90.0)).fract();
+
+        let start_x = hash(fi + 100.0) * w as f64 * 0.8;
+        let start_y = hash(fi + 110.0) * h as f64 * 0.55;
+        let x = start_x + progress * size * 0.9;
+        let y = start_y + progress * size * 0.48;
+
+        let tail = 8.0 + treble * 12.0;
+        for j in 0..9 {
+            let k = j as f64 / 9.0;
+            let tx = x - tail * k;
+            let ty = y - tail * 0.48 * k;
+            let color = if j < 3 {
+                Color::Rgb(255, 210, 235)
+            } else {
+                Color::Rgb(205, 85, 175)
+            };
+            plot(canvas, w, h, tx as i32, ty as i32, color);
+        }
+
+        if i % 2 == 0 {
+            plot(canvas, w, h, x as i32, y as i32, Color::Rgb(255, 245, 255));
+        }
+    }
+
+    for i in 0..95 {
+        let fi = i as f64;
+        let angle = hash(fi * 4.13 + 200.0) * std::f64::consts::TAU;
+        let seed = hash(fi * 7.71 + 300.0);
+        let speed = 0.35 + seed * 1.1;
+        let phase = (t * speed * 0.22 + seed).fract();
+
+        let radius = size * (0.30 + phase * (0.85 + bass * 0.65));
+        let x = cx + angle.cos() * radius;
+        let y = cy + angle.sin() * radius * 0.82;
+
+        let flicker = (t * (5.0 + treble * 12.0) + fi).sin().abs();
+        let color = if flicker > 0.78 {
+            Color::Rgb(255, 225, 250)
+        } else if i % 3 == 0 {
+            Color::Rgb(255, 105, 185)
+        } else {
+            Color::Rgb(175, 65, 185)
+        };
+
+        plot(canvas, w, h, x as i32, y as i32, color);
+
+        if flicker > 0.92 && treble > 0.15 {
+            draw_line(
+                canvas, w, h,
+                x as i32 - 1, y as i32,
+                x as i32 + 1, y as i32,
+                Color::Rgb(255, 190, 235),
+            );
+        }
+    }
+
+    let infinity_scale = size * (0.82 + mid * 0.08);
+    let mut infinity_previous: Option<(i32, i32)> = None;
+
+    for i in 0..=260 {
+        let a = i as f64 / 260.0 * std::f64::consts::TAU;
+        let q = a + t * 0.22;
+        let denom = 1.0 + q.cos() * q.cos();
+
+        let ix = cx + (infinity_scale * q.sin() / denom);
+        let iy = cy + (infinity_scale * q.sin() * q.cos() / denom) * 0.42;
+
+        let point = (ix as i32, iy as i32);
+        if let Some((ox, oy)) = infinity_previous {
+            if i % 2 == 0 {
+                let color = if i % 8 < 4 {
+                    Color::Rgb(205, 95, 225)
+                } else {
+                    Color::Rgb(255, 115, 190)
+                };
+                draw_line(canvas, w, h, ox, oy, point.0, point.1, color);
+            }
+        }
+        infinity_previous = Some(point);
+    }
+
+    let q = t * 0.75;
+    let denom = 1.0 + q.cos() * q.cos();
+    let ix = cx + infinity_scale * q.sin() / denom;
+    let iy = cy + infinity_scale * q.sin() * q.cos() / denom * 0.42;
+    plot(canvas, w, h, ix as i32, iy as i32, Color::Rgb(255, 235, 255));
+
+    let core_flash = (heartbeat * 0.75 + bass * 0.25).clamp(0.0, 1.0);
+    let flash_radius = 2 + (core_flash * 5.0) as i32;
+
+    for dy in -flash_radius..=flash_radius {
+        for dx in -flash_radius..=flash_radius {
+            let d2 = dx * dx + dy * dy;
+            if d2 <= flash_radius * flash_radius {
+                let color = if d2 < flash_radius * flash_radius / 3 {
+                    Color::Rgb(255, 235, 250)
+                } else {
+                    Color::Rgb(255, 105, 175)
+                };
+                plot(canvas, w, h, cx as i32 + dx, cy as i32 + dy, color);
+            }
+        }
+    }
+
+    draw_floating_text(
+        canvas,
+        w,
+        h,
+        t,
+        &["LIZA", "MY LOVE", "FOREVER", "MY UNIVERSE", "MY LIFE", "♥"],
+    );
+}

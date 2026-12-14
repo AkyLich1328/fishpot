@@ -103,10 +103,20 @@ pub fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
 
     let separator = Style::default().fg(muted);
 
-    let now = app.current
-        .as_ref()
-        .map(format_track_name)
-        .unwrap_or_else(|| "Ничего не играет".into());
+    let loading_now = app.current.is_some()
+        && !app.paused
+        && app.duration < 0.5
+        && app.time_pos < 0.5;
+
+    let now = if loading_now {
+        let spinner = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"][app.tick % 10];
+        format!("{} загрузка...", spinner)
+    } else {
+        app.current
+            .as_ref()
+            .map(format_track_name)
+            .unwrap_or_else(|| "Ничего не играет".into())
+    };
 
     let playback = if app.paused {
         ("Ⅱ", Color::Rgb(255, 190, 80))

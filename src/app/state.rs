@@ -216,3 +216,12 @@ impl RecommendationMode {
         }
     }
 }
+
+#[derive(Default)]
+pub enum CoverState {
+    #[default]
+    None,     // трек не играет
+    Loading,  // идёт загрузка
+    Loaded,   // cover_image заполнен
+    Failed,   // загрузка провалилась
+}

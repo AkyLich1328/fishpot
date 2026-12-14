@@ -1,5 +1,6 @@
-use ratatui::style::Color;
+use ratatui::{style::{Color},};
 use super::helpers::*;
+
 //===Радиальные волны====
 pub fn draw_radial(
     canvas: &mut [(u8, Color)],
@@ -1212,3 +1213,1090 @@ pub fn draw_dna(
     plot(canvas, w, h, cx as i32 + 1, cy as i32, Color::Rgb(120, 220, 255));
     plot(canvas, w, h, cx as i32 - 1, cy as i32, Color::Rgb(255, 100, 220));
 }
+
+//===Багряный глаз (Gothic Final Edition)===
+pub fn draw_crimson_eye(
+    canvas: &mut [(u8, Color)],
+    w: usize,
+    h: usize,
+    t: f64,
+    bass: f64,
+    mid: f64,
+    treble: f64,
+) {
+    use std::f64::consts::TAU;
+
+    if w < 20 || h < 20 {
+        return;
+    }
+
+    let wf = w as f64;
+    let hf = h as f64;
+
+    let cx = wf * 0.5;
+    let cy = hf * 0.47;
+
+    let rx = wf * 0.43;
+    let ry = hf * 0.34;
+
+    let energy = bass.clamp(0.0, 1.0);
+    let mids = mid.clamp(0.0, 1.0);
+    let highs = treble.clamp(0.0, 1.0);
+
+    let clamp_color = |v: f64| -> u8 {
+        v.clamp(0.0, 255.0) as u8
+    };
+
+    const PHI: f64 = 1.618033988749895;
+    const GOLDEN_ANGLE: f64 = 2.399963229728653;
+
+    // ============================================================
+    // NOISE / FBM
+    // ============================================================
+
+    let noise2d = |x: f64, y: f64| -> f64 {
+        let n = (x * 12.9898 + y * 78.233).sin() * 43758.5453;
+        n - n.floor()
+    };
+
+    let fbm = |x: f64, y: f64| -> f64 {
+        let mut value = 0.0;
+        let mut amplitude = 0.5;
+        let mut frequency = 1.0;
+
+        for _ in 0..4 {
+            value += amplitude * noise2d(
+                x * frequency,
+                y * frequency,
+            );
+
+            frequency *= 2.0;
+            amplitude *= 0.5;
+        }
+
+        value
+    };
+
+    let smoothstep = |a: f64, b: f64, x: f64| -> f64 {
+        let v = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        v * v * (3.0 - 2.0 * v)
+    };
+
+    // ============================================================
+    // AUDIO REACTION
+    // ============================================================
+
+    let pulse = (t * 3.0).sin() * 0.5 + 0.5;
+    let heartbeat = (t * 7.0).sin().abs();
+
+    let look_x = (t * 0.55).sin() * 0.13;
+    let look_y = (t * 0.72).cos() * 0.08;
+
+    let ix = cx + look_x * rx;
+    let iy = cy + look_y * ry;
+
+    // Размер радужки
+    let iris_r = ry * (0.83 + pulse * 0.015 + energy * 0.035);
+
+    // Зрачок расширяется от баса
+    let pupil_r = iris_r * (
+        0.34 + energy * 0.23 + heartbeat * 0.025
+    );
+
+    // ============================================================
+    // BLINK
+    // ============================================================
+
+    let blink_cycle = t.rem_euclid(6.7);
+
+    let blink = if blink_cycle > 6.35 {
+        let p = (blink_cycle - 6.35) / 0.35;
+        (1.0 - (p * 2.0 - 1.0).abs()).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+
+    let squint = if energy > 0.72 {
+        (energy - 0.72) * 0.55 * (t * 12.0).sin().abs()
+    } else {
+        0.0
+    };
+
+    let lid_close = (blink + squint).clamp(0.0, 0.92);
+
+    // ============================================================
+    // 1. ABYSS BACKGROUND
+    // ============================================================
+
+    for y in 0..h {
+        for x in 0..w {
+            let dx = (x as f64 - cx) / (wf * 0.58);
+            let dy = (y as f64 - cy) / (hf * 0.65);
+
+            let dist = (dx * dx + dy * dy).sqrt();
+
+            let vignette = (1.0 - dist * 0.72).clamp(0.0, 1.0);
+
+            let fog = fbm(
+                x as f64 * 0.035 + t * 0.10,
+                y as f64 * 0.035 - t * 0.07,
+            );
+
+            let nebula = fbm(
+                x as f64 * 0.018 - t * 0.045,
+                y as f64 * 0.025 + t * 0.035,
+            );
+
+            let cloud = smoothstep(0.32, 0.78, fog);
+
+            let mut r = 5.0 + vignette * 12.0;
+            let mut g = 1.0 + vignette * 2.0;
+            let mut b = 8.0 + vignette * 13.0;
+
+            r += cloud * 30.0 * (0.5 + energy);
+            g += cloud * 2.0;
+            b += cloud * 28.0;
+
+            r += nebula * 14.0;
+            b += nebula * 30.0;
+
+            // Далёкие энергетические полосы
+            let cosmic_wave = (
+                dy * 13.0
+                + (dx * 5.0 + t * 0.3).sin() * 2.0
+                + t * 0.2
+            ).sin();
+
+            if cosmic_wave > 0.94 && dist > 0.7 {
+                r += 25.0;
+                b += 35.0;
+            }
+
+            // Зерно
+            let hash = (
+                x.wrapping_mul(73856093)
+                ^ y.wrapping_mul(19349663)
+            ) as u32;
+
+            let grain = (hash % 100) as f64 / 100.0;
+
+            r += grain * 3.0;
+            b += grain * 4.0;
+
+            plot(
+                canvas, w, h,
+                x as i32, y as i32,
+                Color::Rgb(
+                    clamp_color(r),
+                    clamp_color(g),
+                    clamp_color(b),
+                ),
+            );
+        }
+    }
+
+    // ============================================================
+    // 2. OUTER AURA
+    // ============================================================
+
+    for i in 0..900 {
+        let seed = i as f64;
+
+        let angle = seed * GOLDEN_ANGLE + t * 0.12;
+
+        let radius = 0.72
+            + (seed * 0.17).sin().abs() * 0.48;
+
+        let wave = (angle * 5.0 + t * 1.8).sin();
+
+        let px = cx + angle.cos() * rx * radius;
+        let py = cy + angle.sin() * ry * radius;
+
+        let glow = (0.5 + wave * 0.5)
+            * (0.35 + energy * 0.9);
+
+        let color = if i % 11 == 0 && energy > 0.45 {
+            Color::Rgb(255, 75, 105)
+        } else {
+            Color::Rgb(
+                clamp_color(45.0 + glow * 100.0),
+                clamp_color(3.0 + glow * 7.0),
+                clamp_color(35.0 + glow * 75.0),
+            )
+        };
+
+        plot_f64(canvas, w, h, px, py, color);
+    }
+
+    // ============================================================
+    // 3. ORBITAL RINGS
+    // ============================================================
+
+    for ring in 0..5 {
+        let rf = ring as f64;
+
+        let radius = 0.98 + rf * 0.105;
+
+        let rotation = t * (0.15 + rf * 0.075)
+            * if ring % 2 == 0 { 1.0 } else { -1.0 };
+
+        let segments = 320;
+
+        for i in 0..segments {
+            let angle = i as f64 / segments as f64 * TAU;
+
+            let distortion = (
+                angle * (5.0 + rf * 2.0)
+                + t * 1.4
+                + rf
+            ).sin() * (0.012 + energy * 0.025);
+
+            let r = radius + distortion;
+
+            let a = angle + rotation;
+
+            let px = cx + a.cos() * rx * r;
+            let py = cy + a.sin() * ry * r;
+
+            let shimmer = (
+                angle * 17.0 - t * 3.0 + rf
+            ).sin().abs();
+
+            let brightness = 35.0 + shimmer * 100.0
+                + energy * 65.0;
+
+            let color = if shimmer > 0.93 {
+                Color::Rgb(255, 70, 115)
+            } else {
+                Color::Rgb(
+                    clamp_color(brightness),
+                    clamp_color(5.0 + shimmer * 12.0),
+                    clamp_color(35.0 + shimmer * 65.0),
+                )
+            };
+
+            plot_f64(canvas, w, h, px, py, color);
+        }
+    }
+
+    // ============================================================
+    // 4. EYE BODY / EYELIDS
+    // ============================================================
+
+    for x in 0..w {
+        let px = x as f64;
+
+        let nx = (px - cx) / rx;
+
+        if nx.abs() > 1.0 {
+            continue;
+        }
+
+        let shape = (1.0 - nx * nx).max(0.0).sqrt();
+
+        let upper_wave = (nx * 3.0 + t * 0.25).sin() * 0.012;
+
+        let y_top = cy
+            - ry * shape * (1.0 - lid_close)
+            + upper_wave * ry;
+
+        let y_bottom = cy
+            + ry * shape * 0.8 * (1.0 - lid_close);
+
+        let start = (y_top - 5.0) as i32;
+        let end = (y_bottom + 5.0) as i32;
+
+        for y in start..=end {
+            if y < 0 || y >= h as i32 {
+                continue;
+            }
+
+            let py = y as f64;
+
+            if py < y_top || py > y_bottom {
+                let d = if py < y_top {
+                    y_top - py
+                } else {
+                    py - y_bottom
+                };
+
+                if d < 5.0 {
+                    let glow = 1.0 - d / 5.0;
+
+                    plot(
+                        canvas, w, h,
+                        x as i32, y,
+                        Color::Rgb(
+                            clamp_color(18.0 + glow * 65.0),
+                            0,
+                            clamp_color(glow * 12.0),
+                        ),
+                    );
+                }
+
+                continue;
+            }
+
+            let dx = px - ix;
+            let dy = py - iy;
+
+            let iris_dist = (dx * dx + dy * dy).sqrt();
+
+            let angle = dy.atan2(dx);
+            let radial = iris_dist / iris_r;
+
+            // 3D sphere lighting
+            let nx3 = dx / ry;
+            let ny3 = dy / ry;
+
+            let nz3 = (
+                1.0 - (nx3 * nx3 + ny3 * ny3).min(0.99)
+            ).sqrt();
+
+            let light = (
+                nx3 * -0.48
+                + ny3 * -0.55
+                + nz3 * 0.85
+            ).max(0.0);
+
+            // ----------------------------------------------------
+            // IRIS
+            // ----------------------------------------------------
+
+            if iris_dist < iris_r {
+                let limbal = if radial > 0.91 {
+                    0.38
+                } else {
+                    1.0
+                };
+
+                // Радиальная турбулентность
+                let warp = fbm(
+                    angle * 3.0 + t * 0.12,
+                    radial * 7.0 - t * 0.2,
+                );
+
+                // Золотая спираль
+                let spiral = (
+                    angle
+                    + warp * 0.65
+                    - radial * GOLDEN_ANGLE * 7.0 * PHI
+                    + t * 0.25
+                ).sin() * 0.5 + 0.5;
+
+                // Волокна радужки
+                let fibers = (
+                    angle * 39.0
+                    + radial * 11.0
+                    + warp * 8.0
+                    + t * 0.15
+                ).sin().abs();
+
+                let fine_fibers = (
+                    angle * 91.0
+                    - radial * 23.0
+                    + t * 0.4
+                ).sin().abs();
+
+                // Несколько энергетических слоёв
+                let radial_wave = (
+                    radial * 32.0
+                    + angle * 5.0
+                    - t * 1.7
+                ).sin() * 0.5 + 0.5;
+
+                let inner_glow = (
+                    1.0 - (radial / 0.84).powf(2.0)
+                ).max(0.0);
+
+                let ring_glow = (
+                    1.0 - ((radial - 0.73) / 0.12).abs()
+                ).clamp(0.0, 1.0);
+
+                let energy_glow = radial_wave
+                    * (0.35 + energy * 0.9);
+
+                let r = (
+                    42.0
+                    + spiral * 85.0
+                    + fibers * 55.0
+                    + fine_fibers * 25.0
+                    + inner_glow * 70.0
+                    + ring_glow * 65.0
+                    + energy_glow * 45.0
+                    + light * 55.0
+                ) * limbal;
+
+                let g = (
+                    2.0
+                    + spiral * 8.0
+                    + ring_glow * 12.0
+                    + light * 9.0
+                ) * limbal;
+
+                let b = (
+                    8.0
+                    + spiral * 25.0
+                    + fine_fibers * 16.0
+                    + ring_glow * 50.0
+                    + light * 22.0
+                ) * limbal;
+
+                plot(
+                    canvas, w, h,
+                    x as i32, y,
+                    Color::Rgb(
+                        clamp_color(r),
+                        clamp_color(g),
+                        clamp_color(b),
+                    ),
+                );
+
+                // Светящиеся волокна
+                if fibers > 0.92 && radial > 0.25 && radial < 0.9 {
+                    plot(
+                        canvas, w, h,
+                        x as i32, y,
+                        Color::Rgb(255, 65, 95),
+                    );
+                }
+
+                // Внешний электрический ободок
+                if ring_glow > 0.91 && radial > 0.6 {
+                    plot(
+                        canvas, w, h,
+                        x as i32, y,
+                        Color::Rgb(255, 105, 150),
+                    );
+                }
+
+                // ------------------------------------------------
+                // PUPIL
+                // ------------------------------------------------
+
+                if iris_dist < pupil_r {
+                    let pupil_edge = pupil_r - iris_dist;
+
+                    let edge_glow = smoothstep(
+                        0.0,
+                        pupil_r * 0.15,
+                        pupil_edge,
+                    );
+
+                    let hl = (
+                        (px - (ix - pupil_r * 0.3)).powi(2)
+                        + (py - (iy - pupil_r * 0.4)).powi(2)
+                    ).sqrt() < pupil_r * 0.19;
+
+                    let reflected = (
+                        (px - ix).powi(2)
+                        + (py - iy).powi(2)
+                    ).sqrt() < pupil_r * 0.68
+                        && py > iy + pupil_r * 0.15;
+
+                    let pupil_r_color = 1.0 + (1.0 - edge_glow) * 30.0;
+
+                    let mut pr = pupil_r_color;
+                    let mut pg = 0.0;
+                    let mut pb = 3.0;
+
+                    if reflected {
+                        pr = 65.0 + energy * 75.0;
+                        pg = 3.0;
+                        pb = 20.0;
+                    }
+
+                    if hl {
+                        pr = 255.0;
+                        pg = 225.0;
+                        pb = 240.0;
+                    }
+
+                    plot(
+                        canvas, w, h,
+                        x as i32, y,
+                        Color::Rgb(
+                            clamp_color(pr),
+                            clamp_color(pg),
+                            clamp_color(pb),
+                        ),
+                    );
+                }
+            }
+
+            // ----------------------------------------------------
+            // SCLERA / CAPILLARIES
+            // ----------------------------------------------------
+
+            else {
+                let vein_a = fbm(
+                    angle * 4.0,
+                    radial * 9.0 + t * 0.12,
+                );
+
+                let vein_b = fbm(
+                    angle * 9.0 + 5.0,
+                    radial * 17.0 - t * 0.17,
+                );
+
+                let veins = vein_a * 0.65 + vein_b * 0.35;
+
+                let vein_intensity = smoothstep(
+                    0.47,
+                    0.68,
+                    veins,
+                );
+
+                let flesh = (
+                    1.0 - ((radial - 1.35) / 0.7).abs()
+                ).clamp(0.0, 1.0);
+
+                let mut r = 20.0 + light * 65.0;
+                let mut g = 18.0 + light * 28.0;
+                let mut b = 27.0 + light * 40.0;
+
+                r += vein_intensity * 165.0;
+                g -= vein_intensity * 14.0;
+                b -= vein_intensity * 18.0;
+
+                r += flesh * 18.0;
+
+                // Музыкальные вспышки
+                if energy > 0.72 {
+                    let hash = (
+                        (x as u32).wrapping_mul(13)
+                        ^ (y as u32).wrapping_mul(7)
+                    ) % 100;
+
+                    if hash < (energy * 12.0) as u32 {
+                        r = 255.0;
+                        g = 20.0;
+                        b = 40.0;
+                    }
+                }
+
+                plot(
+                    canvas, w, h,
+                    x as i32, y,
+                    Color::Rgb(
+                        clamp_color(r),
+                        clamp_color(g),
+                        clamp_color(b),
+                    ),
+                );
+            }
+        }
+
+        // --------------------------------------------------------
+        // EYELID OUTLINE
+        // --------------------------------------------------------
+
+        let top_y = y_top as i32;
+        let bottom_y = y_bottom as i32;
+
+        for k in -1..=2 {
+            plot(
+                canvas, w, h,
+                x as i32, top_y + k,
+                Color::Rgb(3, 0, 4),
+            );
+        }
+
+        plot(
+            canvas, w, h,
+            x as i32, top_y - 1,
+            Color::Rgb(105, 8, 35),
+        );
+
+        plot(
+            canvas, w, h,
+            x as i32, bottom_y,
+            Color::Rgb(75, 5, 30),
+        );
+
+        // Ресницы
+        if blink < 0.5 && x % 3 == 0 && shape > 0.25 {
+            let lash_len = 2 + (highs * 5.0) as i32;
+
+            for l in 1..=lash_len {
+                let lx = x as i32 - l / 2;
+                let ly = top_y - l;
+
+                plot(
+                    canvas, w, h,
+                    lx, ly,
+                    Color::Rgb(25, 0, 12),
+                );
+            }
+        }
+    }
+
+    // ============================================================
+    // 5. IRIS ORNAMENTS / ROTATING GEARS
+    // ============================================================
+
+    for ring in 0..3 {
+        let rf = ring as f64;
+
+        let radius = iris_r * (0.47 + rf * 0.17);
+
+        let rotation = t * (0.3 + rf * 0.25)
+            * if ring % 2 == 0 { 1.0 } else { -1.0 };
+
+        let count = 72 + ring * 24;
+
+        for i in 0..count {
+            let angle = i as f64 / count as f64 * TAU
+                + rotation;
+
+            let wobble = (angle * 7.0 + t * 2.0).sin()
+                * (0.7 + energy * 1.4);
+
+            let r = radius + wobble;
+
+            let px = ix + angle.cos() * r;
+            let py = iy + angle.sin() * r * 0.84;
+
+            let bright = (angle * 11.0 + t * 4.0).sin().abs();
+
+            let color = if bright > 0.91 {
+                Color::Rgb(255, 180, 195)
+            } else {
+                Color::Rgb(
+                    155,
+                    clamp_color(5.0 + bright * 15.0),
+                    clamp_color(35.0 + bright * 70.0),
+                )
+            };
+
+            plot_f64(canvas, w, h, px, py, color);
+        }
+    }
+
+    // ============================================================
+    // 6. ENERGY RAYS
+    // ============================================================
+
+    let ray_count = 24;
+
+    for i in 0..ray_count {
+        let seed = i as f64;
+
+        let angle = seed / ray_count as f64 * TAU
+            + t * 0.16;
+
+        let pulse_ray = (
+            angle * 7.0 + t * 4.0
+        ).sin().abs();
+
+        let length = iris_r * (
+            0.08 + pulse_ray * 0.12 + energy * 0.2
+        );
+
+        let start_r = iris_r * 0.78;
+
+        let x0 = ix + angle.cos() * start_r;
+        let y0 = iy + angle.sin() * start_r;
+
+        let x1 = ix + angle.cos() * (start_r + length);
+        let y1 = iy + angle.sin() * (start_r + length);
+
+        if pulse_ray > 0.55 || energy > 0.75 {
+            draw_line_f64(
+                canvas, w, h,
+                x0, y0, x1, y1,
+                Color::Rgb(255, 45, 75),
+            );
+        }
+    }
+
+    // ============================================================
+    // 7. ELECTRIC ARCS
+    // ============================================================
+
+    for arc in 0..7 {
+        let seed = arc as f64;
+
+        let active = (
+            t * (2.5 + seed * 0.3) + seed * 4.2
+        ).sin().abs();
+
+        if active < 0.62 && energy < 0.78 {
+            continue;
+        }
+
+        let base_angle = seed * GOLDEN_ANGLE + t * 0.2;
+
+        let radius = iris_r * (
+            0.76 + (seed * 1.7).sin() * 0.035
+        );
+
+        let segments = 12;
+
+        let mut previous_x = ix + base_angle.cos() * radius;
+        let mut previous_y = iy + base_angle.sin() * radius;
+
+        for step in 1..=segments {
+            let p = step as f64 / segments as f64;
+
+            let angle = base_angle + p * 0.7;
+
+            let jitter = (
+                p * 38.0 + t * 12.0 + seed
+            ).sin() * (2.0 + energy * 6.0);
+
+            let r = radius + jitter;
+
+            let x = ix + angle.cos() * r;
+            let y = iy + angle.sin() * r;
+
+            draw_line_f64(
+                canvas, w, h,
+                previous_x, previous_y,
+                x, y,
+                Color::Rgb(255, 55, 100),
+            );
+
+            previous_x = x;
+            previous_y = y;
+        }
+
+        plot_f64(
+            canvas, w, h,
+            previous_x, previous_y,
+            Color::Rgb(255, 210, 225),
+        );
+    }
+
+    // ============================================================
+    // 8. FLOATING PARTICLES / GOLDEN SPIRAL
+    // ============================================================
+
+    for i in 0..300 {
+        let seed = i as f64;
+
+        let angle = seed * GOLDEN_ANGLE
+            + t * (0.18 + (seed % 7.0) * 0.055);
+
+        let radius = (
+            (seed * 0.21).sin().abs() * 0.48
+            + 0.45
+        ) * rx;
+
+        let px = cx + angle.cos() * radius;
+        let py = cy + angle.sin() * radius * 0.62;
+
+        let shimmer = (
+            t * (2.0 + seed % 5.0)
+            + seed * 2.0
+        ).sin().abs();
+
+        let bright = shimmer * (0.4 + highs * 0.8);
+
+        let color = if i % 17 == 0 && energy > 0.5 {
+            Color::Rgb(255, 105, 130)
+        } else {
+            Color::Rgb(
+                clamp_color(55.0 + bright * 150.0),
+                clamp_color(5.0 + bright * 15.0),
+                clamp_color(40.0 + bright * 100.0),
+            )
+        };
+
+        plot_f64(canvas, w, h, px, py, color);
+
+        // Маленький хвост частиц
+        if i % 9 == 0 {
+            plot_f64(
+                canvas, w, h,
+                px - angle.cos() * 2.0,
+                py - angle.sin() * 2.0,
+                Color::Rgb(75, 5, 35),
+            );
+        }
+    }
+
+    // ============================================================
+    // 9. BLOOD VESSELS OUTSIDE THE EYE
+    // ============================================================
+
+    for i in 0..32 {
+        let seed = i as f64;
+
+        let angle = seed * GOLDEN_ANGLE;
+
+        let start_x = cx + angle.cos() * rx * 0.88;
+        let start_y = cy + angle.sin() * ry * 0.72;
+
+        let direction = angle + (
+            angle * 4.0 + t * 0.2
+        ).sin() * 0.15;
+
+        let length = 8.0
+            + (seed * 2.3).sin().abs() * 18.0
+            + energy * 12.0;
+
+        let mut px = start_x;
+        let mut py = start_y;
+
+        for step in 0..12 {
+            let p = step as f64 / 12.0;
+
+            let wave = (
+                p * 12.0 + seed + t * 0.5
+            ).sin() * 2.0;
+
+            let nx = start_x
+                + direction.cos() * length * p
+                + wave;
+
+            let ny = start_y
+                + direction.sin() * length * p;
+
+            draw_line_f64(
+                canvas, w, h,
+                px, py, nx, ny,
+                Color::Rgb(105, 5, 30),
+            );
+
+            px = nx;
+            py = ny;
+        }
+
+        // Ветвление сосудов
+        if i % 3 == 0 {
+            let branch_angle = direction + 0.55;
+
+            draw_line_f64(
+                canvas, w, h,
+                px, py,
+                px + branch_angle.cos() * 9.0,
+                py + branch_angle.sin() * 9.0,
+                Color::Rgb(75, 3, 25),
+            );
+        }
+    }
+
+    // ============================================================
+    // 10. CRAWLING PARASITES
+    // ============================================================
+
+    for i in 0..30 {
+        let seed = i as f64;
+
+        let angle = seed * GOLDEN_ANGLE
+            + t * (0.2 + seed % 3.0 * 0.08);
+
+        let radius = iris_r * (
+            1.04 + (seed * 0.4).sin().abs() * 0.25
+        );
+
+        let px = ix + angle.cos() * radius;
+        let py = iy + angle.sin() * radius * 0.82;
+
+        let nx = (px - cx) / rx;
+        let ny = (py - cy) / ry;
+
+        if nx.abs() < 0.92 && ny.abs() < 0.72 {
+            let wiggle = (t * 7.0 + seed * 3.0).sin();
+
+            plot_f64(
+                canvas, w, h,
+                px, py,
+                Color::Rgb(12, 2, 8),
+            );
+
+            draw_line_f64(
+                canvas, w, h,
+                px, py,
+                px + wiggle * 2.0,
+                py + 3.0,
+                Color::Rgb(65, 4, 20),
+            );
+
+            if highs > 0.55 && i % 3 == 0 {
+                plot_f64(
+                    canvas, w, h,
+                    px, py,
+                    Color::Rgb(180, 15, 35),
+                );
+            }
+        }
+    }
+
+    // ============================================================
+    // 11. BLOOD TEARS
+    // ============================================================
+
+    let tear_count = 2 + (energy * 7.0) as usize;
+
+    for i in 0..tear_count {
+        let seed = i as f64;
+
+        let offset = (
+            seed * 13.7 + t * 0.08
+        ).sin().abs();
+
+        let start_x = cx - rx * 0.88 + offset * rx * 1.76;
+
+        let nx = (start_x - cx) / rx;
+        let shape = (1.0 - nx * nx).max(0.0).sqrt();
+
+        let y_start = cy + ry * shape * 0.8;
+
+        let max_len = 18.0 + energy * 45.0;
+
+        for step in 0..max_len as usize {
+            let p = step as f64 / max_len;
+
+            let wave = (
+                p * 10.0 + t * 2.0 + seed
+            ).sin() * (1.0 + energy * 2.0);
+
+            let px = start_x + wave;
+            let py = y_start + step as f64;
+
+            if py >= hf {
+                break;
+            }
+
+            let fade = 1.0 - p;
+
+            let red = 80.0 + fade * 175.0;
+
+            plot_f64(
+                canvas, w, h,
+                px, py,
+                Color::Rgb(
+                    clamp_color(red),
+                    clamp_color(energy * 8.0),
+                    clamp_color(energy * 15.0),
+                ),
+            );
+
+            if step % 4 == 0 {
+                plot_f64(
+                    canvas, w, h,
+                    px + 1.0, py,
+                    Color::Rgb(120, 0, 20),
+                );
+            }
+        }
+    }
+
+    // ============================================================
+    // 12. BOTTOM BLOOD POOL
+    // ============================================================
+
+    let pool_height = (
+        hf * 0.08 * (0.2 + energy)
+    ).clamp(1.0, hf) as usize;
+
+    for y in h.saturating_sub(pool_height)..h {
+        for x in 0..w {
+            let wave = (
+                x as f64 * 0.1 + t * 3.0
+            ).sin() * (1.0 + energy * 3.0);
+
+            if (h - y) as f64 > wave.abs() + 1.0 {
+                let alpha = (
+                    1.0 - (h - y) as f64 / pool_height as f64
+                ).clamp(0.0, 1.0);
+
+                let r = 35.0 + alpha * 110.0;
+
+                let highlight = if wave > 1.5 {
+                    65.0
+                } else {
+                    0.0
+                };
+
+                plot(
+                    canvas, w, h,
+                    x as i32, y as i32,
+                    Color::Rgb(
+                        clamp_color(r + highlight),
+                        0,
+                        clamp_color(alpha * 12.0),
+                    ),
+                );
+            }
+        }
+    }
+
+    // ============================================================
+    // 13. FINAL HEARTBEAT FLASH
+    // ============================================================
+
+    if energy > 0.82 {
+        let flash = (
+            (t * 9.0).sin().abs() * energy
+        ).powf(3.0);
+
+        if flash > 0.45 {
+            for i in 0..100 {
+                let angle = i as f64 / 100.0 * TAU;
+
+                let radius = rx * (0.96 + flash * 0.08);
+
+                let px = cx + angle.cos() * radius;
+                let py = cy + angle.sin() * ry * 0.85;
+
+                plot_f64(
+                    canvas, w, h,
+                    px, py,
+                    Color::Rgb(255, 45, 85),
+                );
+            }
+        }
+    }
+
+    // ============================================================
+    // 14. AUDIO-REACTIVE HIGHLIGHTS
+    // ============================================================
+
+    // Вспышки от средних частот
+    if mids > 0.55 {
+        for i in 0..18 {
+            let angle = i as f64 / 18.0 * TAU + t * 0.4;
+
+            let radius = iris_r * 1.12;
+
+            let px = cx + angle.cos() * radius;
+            let py = cy + angle.sin() * radius * 0.85;
+
+            plot_f64(
+                canvas, w, h,
+                px, py,
+                Color::Rgb(
+                    clamp_color(120.0 + mids * 120.0),
+                    8,
+                    45,
+                ),
+            );
+        }
+    }
+
+    // Вспышки от высоких частот
+    if highs > 0.65 {
+        for i in 0..40 {
+            let seed = i as f64;
+
+            let angle = seed * GOLDEN_ANGLE + t * 2.0;
+
+            let radius = iris_r * (
+                1.0 + (seed * 0.7).sin().abs() * 0.5
+            );
+
+            let px = cx + angle.cos() * radius;
+            let py = cy + angle.sin() * radius * 0.8;
+
+            plot_f64(
+                canvas, w, h,
+                px, py,
+                Color::Rgb(255, 90, 135),
+            );
+        }
+    }
+}
+ 

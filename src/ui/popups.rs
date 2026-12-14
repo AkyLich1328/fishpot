@@ -1007,7 +1007,6 @@ pub fn render_queue(f: &mut Frame, app: &App) {
     f.render_widget(Clear, area);
 
     let accent = Color::Rgb(191, 0, 255);
-    let accent_dim = Color::Rgb(105, 35, 140);
 
     let bg = Color::Rgb(13, 10, 19);
     let selected_bg = Color::Rgb(52, 20, 70);
@@ -1192,8 +1191,8 @@ pub fn render_queue(f: &mut Frame, app: &App) {
 
     let footer = Paragraph::new(vec![
         Line::from(vec![
-            Span::styled(" ↑↓ ", key),
-            Span::styled("Навигация", label),
+            Span::styled(" ↑↓ | K/ J ", key),
+            Span::styled("Навигация / Перемещение", label),
 
             Span::raw("   "),
 
@@ -1214,18 +1213,6 @@ pub fn render_queue(f: &mut Frame, app: &App) {
 
             Span::styled(" ESC ", key),
             Span::styled("Закрыть", label),
-        ]),
-        Line::from(vec![
-            Span::styled(
-                "◆ ",
-                Style::default().fg(accent),
-            ),
-            Span::styled(
-                "Your music. Your order.",
-                Style::default()
-                    .fg(accent_dim)
-                    .add_modifier(Modifier::ITALIC),
-            ),
         ]),
     ])
     .alignment(Alignment::Center)

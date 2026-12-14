@@ -4,3 +4,4 @@ pub mod mpris;
 pub mod recommend;
 pub mod ytdlp;
 pub mod translator; 
+pub mod cover;

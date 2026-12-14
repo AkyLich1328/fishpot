@@ -24,15 +24,21 @@ pub fn spawn_mpris() -> (mpsc::Receiver<MprisControl>, mpsc::Sender<MprisUpdate>
 
         let local = tokio::task::LocalSet::new();
         local.block_on(&rt, async move {
-            let player = Player::builder("fishpot")
-                .identity("Fishpot")
-                .can_play(true)
-                .can_pause(true)
-                .can_go_next(true)
-                .can_go_previous(true)
-                .build()
-                .await
-                .unwrap();
+        let player = match Player::builder("fishpot")
+            .identity("Fishpot")
+            .can_play(true)
+            .can_pause(true)
+            .can_go_next(true)
+            .can_go_previous(true)
+            .build()
+            .await
+            {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("[MPRIS] Не удалось создать плеер: {}. Интеграция отключена.", e);
+                    return;
+                }
+            };
 
             // Оборачиваем в Arc для совместного использования в LocalSet
             let player = Arc::new(player);

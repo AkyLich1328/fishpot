@@ -2,7 +2,6 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
-
 use serde::{Serialize};
 
 #[derive(Debug)]
@@ -78,15 +77,6 @@ impl Track {
             _ => format!("https://www.youtube.com/watch?v={}", self.id),
         }
     }
-
-    pub fn play_target(&self) -> String {
-        if let Some(path) = &self.local_path {
-            if Path::new(path).exists() {
-                return path.clone();
-            }
-        }
-        self.url()
-    }
 }
 
 pub fn search_youtube(query: &str, n: usize) -> Result<Vec<Track>, String> {
@@ -96,7 +86,6 @@ pub fn search_youtube(query: &str, n: usize) -> Result<Vec<Track>, String> {
             "--dump-json",
             "--flat-playlist",
             "--no-warnings",
-            "--extractor-args", "youtube:player_client=android",
         ])
         .output()
         .map_err(|e| e.to_string())?;
@@ -217,6 +206,7 @@ pub fn download(track: &Track, dir: &Path, tx: mpsc::Sender<DownloadEvent>) {
         &template,
         "--print",
         "after_move:filepath",
+        "--",
         &track.url(),
     ];
 
@@ -254,6 +244,7 @@ pub fn download_playlist(url: &str, dir: &Path, tx: mpsc::Sender<DownloadEvent>)
         "-o",
         &template,
         "--yes-playlist",
+        "--",
         url,
     ];
 
@@ -282,7 +273,6 @@ pub fn fetch_mix(seed_id: &str, n: usize) -> Result<Vec<Track>, String> {
             "--flat-playlist",
             "--dump-json",
             "--no-warnings",
-            "--extractor-args", "youtube:player_client=android",
             "--playlist-end",
             // +1 т.к. seed тоже в списке
             &(n + 1).to_string(),
@@ -321,7 +311,6 @@ pub fn fetch_similar(title: &str,artist: Option<&str>, n: usize) -> Result<Vec<T
             "--dump-json",
             "--flat-playlist",
             "--no-warnings",
-            "--extractor-args", "youtube:player_client=android",
         ])
         .output()
         .map_err(|e| e.to_string())?;

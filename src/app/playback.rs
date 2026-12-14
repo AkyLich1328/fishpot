@@ -3,6 +3,7 @@ use crate::services::ytdlp::Track;
 use crate::services::{recommend, mpris, lyrics}; 
 use super::state::{RepeatMode, LocalItem,PlaybackSource};
 use super::App;
+use super::state::CoverState;
 
 impl App {
     pub fn handle_track_end(&mut self) {
@@ -269,21 +270,30 @@ impl App {
             }
 
             PlaybackSource::External | PlaybackSource::None => {
-                self.status = "Источник следующего трека не найден".into();
+                self.set_temp_status("Источник следующего трека не найден", 2);
             }
         }
     }
 
-    /// Запускает трек и одновременно устанавливает его источник.
+    /// Запускает трек и одновременно устанавливает его источник
     pub fn play_track_from(&mut self,track: Track,source: PlaybackSource) -> io::Result<()> {
-        self.play_track(track)?;
         self.playback_source = source;
+        self.play_track(track)?;
         Ok(())
     }
 
     pub fn play_track(&mut self, t: Track) -> io::Result<()> {
-        self.consecutive_errors = 0;
+        
+        let is_retry = self.current.as_ref().map(|c| c.id == t.id).unwrap_or(false)
+        && self.retry_count > 0;
+
+        if !is_retry { self.retry_count = 0; }
+
         self.no_progress_since = None;
+        self.last_eof = false;
+        self.time_pos = 0.0;
+        self.duration = 0.0;
+        self.pending_seek = None;
 
         if let Some(tx) = &self.mpris_update_tx {
             let artist = t.artist
@@ -295,23 +305,39 @@ impl App {
             let _ = tx.send(mpris::MprisUpdate::Status(true));
         }
 
-       if let Some(mpv) = &self.mpv {
-            mpv.play(&t.play_target())?;
 
+        if let Some(mpv) = &self.mpv {
+            mpv.reset_eof();
+
+            let mut played = false;
+            if let Some(path) = &t.local_path {
+                if std::path::Path::new(path).exists() {
+                    mpv.play(path)?;
+                    played = true;
+                }
+            }
+            if !played {
+                mpv.play(&t.url())?;
+            }
+        }
+
+        if !is_retry {
             let title = t.title.clone();
+            let artist = t.artist.clone().unwrap_or_else(|| "Unknown".to_string());
             std::thread::spawn(move || {
                 if let Err(e) = notify_rust::Notification::new()
                     .summary("🐟 Fishpot")
-                    .body(&format!("Сейчас играет: {}", title))
+                    .body(&format!("Сейчас играет: {} - {}", artist, title))
                     .show()
                 {
                     eprintln!("[NOTIFY ERROR] {}", e);
                 }
             });
-
-            let window_title = format!("🐟 {} - Fishpot", t.title);
-            let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::SetTitle(&window_title));
         }
+
+        let window_title = format!("🐟 {} - Fishpot", t.title);
+        let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::SetTitle(&window_title));
+
         self.current = Some(t.clone());
 
         self.history.insert(0, t.clone());
@@ -330,6 +356,19 @@ impl App {
             let _ = tx.send(lyrics::fetch_lyrics(&title).unwrap_or_else(|_| vec![(-1.0, "Текст не найден".to_string())]));
         });
         self.lyrics_rx = Some(rx);
+
+        self.cover_rx = None;
+        self.cover_image = None;
+        self.cover_state = CoverState::Loading;
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.cover_rx = Some(rx);
+
+        let t_bg = t.clone();
+        std::thread::spawn(move || {
+            let img = crate::services::cover::load_image(&t_bg);
+            let _ = tx.send(img);
+        });
 
         Ok(())
     }

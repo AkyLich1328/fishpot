@@ -23,6 +23,11 @@ pub fn render_visualizer(f: &mut Frame, app: &App, area: Rect) {
         14 => " Снежный Барс ",
         15 => " Реактор ",
         16 => " Космический импульс",
+        17 => " Сердце",
+        18 => " Обложка ",
+        19 => "Багрянный глаз",
+        20 => "Тишина",
+        21 => "Роза",
         _ => " Визуализатор ",
     };
 
@@ -54,6 +59,12 @@ pub fn render_visualizer(f: &mut Frame, app: &App, area: Rect) {
     let treble: f64 = freqs[20..32].iter().sum::<f64>() / 12.0;
 
     // Визуализаторы на основе символов (не Брайля) отрисовываются сразу
+
+    if app.viz_mode == 18 {
+        render_cover_art(f, app, inner, bass, mid, treble);
+        return;
+    }
+
     if app.viz_mode == 7 {
         render_train(f, inner, app.viz_time, bass, mid, treble);
         return;
@@ -77,7 +88,7 @@ pub fn render_visualizer(f: &mut Frame, app: &App, area: Rect) {
 
     // --- ЛОГИКА РЕЖИМА СЛИЯНИЯ ---
     if app.viz_mode == 13 {
-        let viz_list = [0, 1, 2,5, 8, 9, 10, 11, 12, 14,15,16];
+        let viz_list = [0, 1, 2,5, 8, 9, 10, 11, 12, 14,15,16,17, 19,20,21];
         let cycle_time = 15.0;
         let transition_time = 4.0; // Переход теперь чуть быстрее
 
@@ -157,6 +168,10 @@ pub fn render_visualizer(f: &mut Frame, app: &App, area: Rect) {
             14 => draw_cat(&mut canvas, w, h, app.viz_time, bass, mid, treble),
             15 => draw_reactore(&mut canvas, w, h, app.viz_time, bass, mid, treble),
             16 => draw_cosmic_pulse(&mut canvas, w, h, app.viz_time, bass, mid, treble),
+            17 => draw_heart(&mut canvas, w, h, app.viz_time, bass, mid, treble),
+            19 => draw_crimson_eye(&mut canvas, w, h, app.viz_time, bass, mid, treble),
+            20 => draw_summer_memories(&mut canvas, w, h, app.viz_time, bass, mid, treble),
+            21 => draw_lifecycle_rose(&mut canvas, w, h, app.viz_time, bass, mid, treble),
             _ => {}
         }
     }
@@ -193,41 +208,104 @@ pub fn render_visualizer(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(lines), inner);
 }
 
-pub fn render_ambient_effect(f: &mut Frame, app: &App, skip: Rect) {
+
+pub fn render_ambient_effect(
+    f: &mut Frame,
+    app: &App,
+    skip: Rect,
+) {
     let area = f.area();
     let buf = f.buffer_mut();
 
-    for p in &app.ambient_particles {
-        let x = area.x + (p.x * area.width as f64) as u16;
-        let y = area.y + (p.y * area.height as f64) as u16;
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
 
-        if x >= area.x + area.width || y >= area.y + area.height {
+    for p in &app.ambient_particles {
+        // Проверяем координаты
+        if !(0.0..1.0).contains(&p.x)
+            || !(0.0..1.0).contains(&p.y)
+        {
             continue;
         }
+
+        let x = area.x
+            + (p.x * area.width.saturating_sub(1) as f64) as u16;
+
+        let y = area.y
+            + (p.y * area.height.saturating_sub(1) as f64) as u16;
+
         if skip.contains((x, y).into()) {
             continue;
         }
 
-        if let Some(cell) = buf.cell_mut((x, y)) {
-            if cell.symbol() != " " {
-                continue;
-            }
+        let Some(cell) = buf.cell_mut((x, y)) else {
+            continue;
+        };
 
-            //насыщенность
-            let s = if p.is_heavy { 0.7 } else { 0.5 };
-
-            // исчезновение, тяжелые исчезают резко
-            let v = if p.is_heavy {
-                (p.life * 0.8).max(0.2)
-            } else {
-                p.life
-            };
-
-            let (r, g, b) = hsv_to_rgb(p.hue, s, v);
-
-            cell.set_symbol(&p.ch.to_string());
-            cell.set_fg(Color::Rgb(r, g, b));
+        // Не перезаписываем существующий интерфейс
+        if cell.symbol() != " " {
+            continue;
         }
+
+        // Нормализуем время жизни
+        let life = p.life.clamp(0.0, 1.0);
+
+        if life <= 0.01 {
+            continue;
+        }
+
+        // ------------------------------------------------
+        // 1. SATURATION
+        // ------------------------------------------------
+
+        let saturation = if p.is_heavy {
+            0.75
+        } else {
+            0.48
+        };
+
+        // ------------------------------------------------
+        // 2. FADE
+        // ------------------------------------------------
+
+        let fade = if p.is_heavy {
+            life.powf(0.65)
+        } else {
+            life.powf(1.5)
+        };
+
+        // ------------------------------------------------
+        // 3. SUBTLE FLICKER
+        // ------------------------------------------------
+
+        let flicker = if p.is_heavy {
+            0.94
+        } else {
+            0.85
+        };
+
+        let brightness = (fade * flicker).clamp(0.0, 1.0);
+
+        // ------------------------------------------------
+        // 4. COLOR
+        // ------------------------------------------------
+
+        let (r, g, b) = hsv_to_rgb(
+            p.hue,
+            saturation,
+            brightness,
+        );
+
+        // ------------------------------------------------
+        // 5. SYMBOL
+        // ------------------------------------------------
+
+        let mut symbol_buf = [0u8; 4];
+        let symbol = p.ch.encode_utf8(&mut symbol_buf);
+
+        cell.set_symbol(symbol);
+        cell.set_fg(Color::Rgb(r, g, b));
     }
 }
 
@@ -255,6 +333,10 @@ pub fn draw_mode(
         14 => draw_cat(canvas, w, h, app.viz_time, bass, mid, treble),
         15 => draw_reactore(canvas, w, h, app.viz_time, bass, mid, treble),
         16 => draw_cosmic_pulse(canvas, w, h, app.viz_time, bass, mid, treble),
+        17 => draw_heart(canvas, w, h, app.viz_time, bass, mid, treble),
+        19 => draw_crimson_eye(canvas, w, h, app.viz_time, bass, mid, treble),
+        20 => draw_summer_memories(canvas, w, h, app.viz_time, bass, mid, treble),
+        21 => draw_lifecycle_rose(canvas, w, h, app.viz_time, bass, mid, treble),
         _ => {}
     }
 }
@@ -309,4 +391,60 @@ pub fn blend_techno(c1: Color, c2: Color, progress: f64, x: usize, _y: usize) ->
     }
 
     Color::Rgb(r as u8, g as u8, b as u8)
+}
+
+pub fn render_cover_art(
+    f: &mut Frame,
+    app: &App,
+    area: Rect,
+    bass: f64,
+    mid: f64,
+    treble: f64,
+) {
+    use crate::app::state::CoverState;
+    use ratatui::style::{Color, Style};
+    use ratatui::widgets::Paragraph;
+
+    match (&app.cover_state, &app.cover_image, &app.current) {
+        (CoverState::Loaded, Some(img), Some(track)) => {
+            let cached = crate::services::cover::prepare_cached(
+                &track.id,
+                img,
+                area.width,
+                area.height,
+            );
+            let art = crate::services::cover::render_reactive(
+                &cached,
+                bass,
+                mid,
+                treble,
+                app.viz_time,
+            );
+            f.render_widget(Paragraph::new(art.lines), area);
+        }
+        (CoverState::Loading, _, _) => {
+            f.render_widget(
+                Paragraph::new("🎵 загрузка обложки...")
+                    .alignment(ratatui::layout::Alignment::Center)
+                    .style(Style::default().fg(Color::DarkGray)),
+                area,
+            );
+        }
+        (CoverState::Failed, _, _) => {
+            f.render_widget(
+                Paragraph::new("🎵 обложка не найдена")
+                    .alignment(ratatui::layout::Alignment::Center)
+                    .style(Style::default().fg(Color::DarkGray)),
+                area,
+            );
+        }
+        _ => {
+            f.render_widget(
+                Paragraph::new("🎵 ничего не играет")
+                    .alignment(ratatui::layout::Alignment::Center)
+                    .style(Style::default().fg(Color::DarkGray)),
+                area,
+            );
+        }
+    }
 }

@@ -43,6 +43,7 @@ pub struct App {
     pub radio_rx: Option<mpsc::Receiver<Option<Track>>>,
     pub consecutive_errors: usize,
     pub queue: std::collections::VecDeque<Track>,
+    pub retry_count: u32,
 
     // 3. Поиск и локальные файлы
     pub results: Vec<Track>,
@@ -109,6 +110,10 @@ pub struct App {
     pub queue_window_open: bool,
     pub queue_selected: usize,
     pub no_progress_since: Option<std::time::Instant>,
+
+    pub cover_state: CoverState,
+    pub cover_image: Option<image::DynamicImage>,
+    pub cover_rx: Option<std::sync::mpsc::Receiver<Option<image::DynamicImage>>>,
 }
 
 impl App {
@@ -185,7 +190,7 @@ impl App {
             current: None, paused: false, volume: config.default_volume, time_pos: 0.0, duration: 0.0,
             repeat_mode: RepeatMode::None, shuffle: false, last_eof: false, mpv,
             radio_mode: false, radio_rx: None, consecutive_errors: 0, queue: std::collections::VecDeque::new(),
-            
+            retry_count: 0,
             results: Vec::new(), selected: 0,
             current_dir, local_items: Vec::new(), local_selected: 0, local_filter: String::new(),
             file_to_rename: None, confirm_delete: None,
@@ -214,6 +219,10 @@ impl App {
             sleep_timer: None,resume_file, pending_seek:None, status_clear_at: None,translation: TranslationState::default(),
             search_source: SearchSource::YouTube,
             queue_window_open: false, queue_selected: 0,
+
+            cover_state: CoverState::None,
+            cover_image: None,
+            cover_rx: None,
         };
         
         app.refresh_local();
@@ -262,22 +271,31 @@ impl App {
                 let start = *self.no_progress_since
                     .get_or_insert_with(std::time::Instant::now);
 
-                let timeout = 10.0;
+                let timeout = if self.duration > 0.5 { 20.0 } else { 30.0 };
 
                 if start.elapsed().as_secs_f64() > timeout {
                     self.no_progress_since = None;
-                    self.consecutive_errors += 1;
+                    self.retry_count += 1;
 
-                    self.set_temp_status(
-                        &format!(
-                            "Трек завис ({}с), пропускаю ({}/5)",
-                            timeout as u64,
-                            self.consecutive_errors,
-                        ),
-                        4,
-                    );
-
-                    self.handle_track_end();
+                    if self.retry_count >= 5 {
+                        self.retry_count = 0;
+                        self.consecutive_errors += 1;
+                        if self.consecutive_errors >= 5 {
+                            self.radio_mode = false;
+                            self.consecutive_errors = 0;
+                            self.set_temp_status("Слишком много зависаний, стоп", 5);
+                            if let Some(mpv) = &self.mpv { let _ = mpv.set_pause(true); }
+                            continue;
+                        }
+                        self.set_temp_status("Завис 5 раз, пропускаю", 4);
+                        self.handle_track_end();
+                    } else {
+                        if let Some(track) = self.current.clone() {
+                            self.set_temp_status(
+                                &format!("Зависло. Повтор {}/5...", self.retry_count), 3);
+                            let _ = self.play_track(track);
+                        }
+                    }
                     continue;
                 }
             } else {
@@ -291,15 +309,37 @@ impl App {
                 self.paused = s.paused;
 
                 if s.error_occurred {
-                    self.consecutive_errors += 1;
                     drop(s);
                     if let Some(mpv) = &self.mpv {
                         let mut s = mpv.status.lock().unwrap();
-                        s.error_occurred = false; s.eof_reached = false;
+                        s.error_occurred = false;
+                        s.eof_reached = false;
                     }
-                    self.set_temp_status(&format!("Ошибка загрузки. Попытка {}/5...", self.consecutive_errors),5);
-                    std::thread::sleep(Duration::from_millis(500)); 
-                    self.handle_track_end(); continue; 
+
+                    self.retry_count += 1;
+
+                    if self.retry_count >= 5 {
+                        self.retry_count = 0;
+                        self.consecutive_errors += 1;
+
+                        if self.consecutive_errors >= 5 {
+                            self.radio_mode = false;
+                            self.consecutive_errors = 0;
+                            self.set_temp_status("Слишком много ошибок подряд, стоп", 5);
+                            if let Some(mpv) = &self.mpv { let _ = mpv.set_pause(true); }
+                            continue;
+                        }
+
+                        self.set_temp_status("Трек недоступен, пропускаю", 4);
+                        self.handle_track_end();
+                    } else {
+                        if let Some(track) = self.current.clone() {
+                            self.set_temp_status(
+                                &format!("Ошибка. Повтор {}/5...", self.retry_count), 3);
+                            let _ = self.play_track(track);
+                        }
+                    }
+                    continue;
                 }
 
                 // Отложенный seek после загрузки трека
@@ -316,34 +356,106 @@ impl App {
                 } else if !is_ended { self.last_eof = false; }
             }
 
+            if self.time_pos > 1.0 && !self.paused && self.duration > 1.0 {
+                self.retry_count = 0;
+                self.consecutive_errors = 0;
+            }
+
             if !self.paused && self.current.is_some() { self.viz_time += 0.05; }
             if self.ambient_effect && !self.fullscreen_viz { self.update_ambient(); }
 
             // Поиск
-            if let Some(rx) = &self.search_rx {
-                if let Ok(res) = rx.try_recv() {
-                    match res { Ok(r) => { self.results = r; self.selected = 0; self.set_temp_status(&format!("Найдено: {}", self.results.len()),5); } Err(e) => self.set_temp_status(&e, 5), }
-                    self.search_rx = None; self.mode = Mode::Normal;
+           if let Some(rx) = &self.search_rx {
+                match rx.try_recv() {
+                    Ok(res) => {
+                        match res {
+                            Ok(r) => {
+                                self.results = r;
+                                self.selected = 0;
+                                self.set_temp_status(&format!("Найдено: {}", self.results.len()), 5);
+                            }
+                            Err(e) => self.set_temp_status(&e, 5),
+                        }
+                        self.search_rx = None;
+                        self.mode = Mode::Normal;
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        self.search_rx = None;
+                        self.mode = Mode::Normal;
+                        self.set_temp_status("Поиск прерван", 5);
+                    }
+                    Err(mpsc::TryRecvError::Empty) => {}
                 }
             }
 
             // Импорт/Скачивание
             let mut pending_import_events = Vec::new();
-            if let Some(rx) = &self.import_rx { while let Ok(ev) = rx.try_recv() { pending_import_events.push(ev); } }
+            let mut import_disconnected = false;
+            if let Some(rx) = &self.import_rx {
+                loop {
+                    match rx.try_recv() {
+                        Ok(ev) => pending_import_events.push(ev),
+                        Err(mpsc::TryRecvError::Empty) => break,
+                        Err(mpsc::TryRecvError::Disconnected) => {
+                            import_disconnected = true;
+                            break;
+                        }
+                    }
+                }
+            }
             for ev in pending_import_events {
                 self.handle_download_event(ev, true);
                 if self.import_rx.is_none() { break; }
             }
+            if import_disconnected && self.import_rx.is_some() {
+                self.import_rx = None;
+                self.download_percent = None;
+                self.set_temp_status("Импорт плейлиста прерван", 5);
+            }
+            
             let mut pending_download_events = Vec::new();
-            if let Some((_id, rx)) = &self.download_rx { while let Ok(ev) = rx.try_recv() { pending_download_events.push(ev); } }
+            let mut download_disconnected = false;
+            if let Some((_id, rx)) = &self.download_rx {
+                loop {
+                    match rx.try_recv() {
+                        Ok(ev) => pending_download_events.push(ev),
+                        Err(mpsc::TryRecvError::Empty) => break,
+                        Err(mpsc::TryRecvError::Disconnected) => {
+                            download_disconnected = true;
+                            break;
+                        }
+                    }
+                }
+            }
             for ev in pending_download_events {
                 self.handle_download_event(ev, false);
                 if self.download_rx.is_none() { break; }
+            }
+            if download_disconnected && self.download_rx.is_some() {
+                self.download_rx = None;
+                self.download_percent = None;
+                self.set_temp_status("Загрузка прервана", 5);
             }
 
             // Текст
             if let Some(rx) = &self.lyrics_rx {
                 if let Ok(data) = rx.try_recv() { self.lyrics_data = Some(data); self.lyrics_rx = None; }
+            }
+
+            // Обложка
+            if let Some(rx) = &self.cover_rx {
+                if let Ok(result) = rx.try_recv() {
+                    self.cover_rx = None;
+                    match result {
+                        Some(img) => {
+                            self.cover_image = Some(img);
+                            self.cover_state = CoverState::Loaded;
+                        }
+                        None => {
+                            self.cover_state = CoverState::Failed;
+                        }
+                    }
+                }
             }
 
             // Обработка перевода текста
@@ -393,7 +505,12 @@ impl App {
                         self.recommendations.last_refresh = Some(std::time::Instant::now());
                         self.set_temp_status(&format!("Рекомендаций: {}", self.recommendations.items.len()),10);
                     }
-                    Ok(Err(e)) => { self.recommendations.loading = false; self.recommendations.rx = None; self.status = format!("Рекомендации: {}", e); }
+                    Ok(Err(e)) => {
+                        self.recommendations.loading = false;
+                        self.recommendations.rx = None;
+                        self.recommendations.genre_counts.clear();
+                        self.set_temp_status(&format!("Рекомендации: {}", e), 5);
+                    }
                     Err(mpsc::TryRecvError::Disconnected) => { self.recommendations.loading = false; self.recommendations.rx = None; self.set_temp_status("Поток рекомендаций упал",5); }
                     Err(mpsc::TryRecvError::Empty) => {}
                 }

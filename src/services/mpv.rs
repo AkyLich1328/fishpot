@@ -40,8 +40,6 @@ impl Mpv {
                 "--force-window=no",
                 "--idle=yes",
                 "--audio-device=auto",
-                "--ytdl-format=bestaudio/best",
-                "--ytdl-raw-options=extractor-args=youtube:player_client=android",
                 "--gapless-audio=yes",
                 &format!(
                     "--af=afade=t=in:st=0:d={}",
@@ -113,9 +111,13 @@ impl Mpv {
                             "eof-reached" => s.eof_reached = v["data"].as_bool().unwrap_or(false),
                             _ => {}
                         },
-                        Some("end-file") => {
-                            s.eof_reached = true;
+                       Some("end-file") => {
                             let reason = v["reason"].as_str().unwrap_or("");
+                            // reason=stop — это "loadfile replace", а не "трек закончился"
+                            // reason=redirect — внутренняя переадресация (не EOF)
+                            if reason == "eof" || reason == "error" {
+                                s.eof_reached = true;
+                            }
                             if reason == "error" {
                                 s.error_occurred = true;
                             }
@@ -167,6 +169,13 @@ impl Mpv {
     pub fn seek_rel(&self, seconds: i64) -> io::Result<()> {
         self.send(json!({"command": ["seek", seconds, "relative"]}))
     }
+    pub fn reset_eof(&self) {
+        if let Ok(mut s) = self.status.lock() {
+            s.eof_reached = false;
+            s.error_occurred = false;
+        }
+    }
+
 }
 
 impl Drop for Mpv {

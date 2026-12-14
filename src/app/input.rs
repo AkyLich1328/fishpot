@@ -1,9 +1,9 @@
 use std::fs;
 use std::sync::mpsc;
 use std::path::PathBuf;
-use super::App; // <--- Чтобы impl App работал
+use super::App; 
 use super::state::*;
-use crate::services::{ytdlp, mpris};
+use crate::services::{ytdlp,ytdlp::Track, mpris};
 use crossterm::event::KeyCode;
 use crossterm::execute;
 use crossterm::terminal::SetTitle;
@@ -248,7 +248,7 @@ impl App {
                     KeyCode::Enter => {
                         if self.queue_selected < self.queue.len() {
                             if let Some(track) = self.queue.remove(self.queue_selected) {
-                                match self.play_track(track) {
+                                match self.play_track_from(track, PlaybackSource::Queue) {
                                     Ok(()) => {
                                         self.queue_selected = 0;
                                         self.queue_window_open = false;
@@ -410,19 +410,33 @@ impl App {
 
                             Mode::RenamingFile => {
                                 if let Some(old_path) = self.file_to_rename.take() {
-                                    let ext =
-                                        old_path.extension().and_then(|e| e.to_str()).unwrap_or("");
-                                    let new_name = if ext.is_empty() {
-                                        input
+                                    let ext = old_path
+                                        .extension()
+                                        .and_then(|e| e.to_str())
+                                        .unwrap_or("");
+
+                                    // Санитизация: запрещаем /, \, .., ведущую точку
+                                    let safe_input: String = input
+                                        .replace(['/', '\\'], "_")
+                                        .replace("..", "_")
+                                        .trim_start_matches('.')
+                                        .to_string();
+
+                                    if safe_input.is_empty() {
+                                        self.set_temp_status("Недопустимое имя файла", 3);
                                     } else {
-                                        format!("{}.{}", input, ext)
-                                    };
-                                    if let Err(e) =
-                                        fs::rename(&old_path, self.current_dir.join(new_name))
-                                    {
-                                        self.set_temp_status(&format!("Ошибка: {}", e),1);
-                                    } else {
-                                        self.set_temp_status("Переименовано",1);
+                                        let new_name = if ext.is_empty() {
+                                            safe_input
+                                        } else {
+                                            format!("{}.{}", safe_input, ext)
+                                        };
+                                        if let Err(e) =
+                                            fs::rename(&old_path, self.current_dir.join(new_name))
+                                        {
+                                            self.set_temp_status(&format!("Ошибка: {}", e), 1);
+                                        } else {
+                                            self.set_temp_status("Переименовано", 1);
+                                        }
                                     }
                                 }
                                 self.mode = Mode::Normal;
@@ -691,9 +705,16 @@ impl App {
                     .next(self.show_results, self.show_local, self.show_saved,self.show_recommendations)
             }
             KeyCode::Char(' ') => {
-                    if let Some(mpv) = &self.mpv {
+                if let Some(mpv) = &self.mpv {
                     let new_pause = !self.paused;
                     let _ = mpv.set_pause(new_pause);
+
+                    // При снятии с паузы — сбрасываем watchdog,
+                    // чтобы трек не пропустился сразу после возобновления
+                    if !new_pause {
+                        self.no_progress_since = None;
+                    }
+
                     if let Some(tx) = &self.mpris_update_tx {
                         let _ = tx.send(mpris::MprisUpdate::Status(!new_pause));
                     }
@@ -784,34 +805,14 @@ impl App {
             }
 
             KeyCode::Char('V') => {
-                self.viz_mode = (self.viz_mode + 1) % 17;
+                self.viz_mode = (self.viz_mode + 1) % 22;
                 self.set_temp_status(&format!("Визуализация: {}", self.viz_mode),1);
             }
 
             KeyCode::Char('a') => {
-                let mut track_to_save = None;
-
-                if self.focus == Focus::Results {
-                    track_to_save = self.results.get(self.selected).cloned();
-                } 
-
-                else if self.focus == Focus::Recommendations {
-                    track_to_save = self.recommendations.items.get(self.recommendations.selected).map(|r| r.track.clone());
-                }
-                else if self.focus == Focus::Saved {
-                    if let Some(super::state::SavedItem::Track { track, .. }) = self.get_saved_items().get(self.saved_selected) {
-                        track_to_save = Some(track.clone());
-                    }
-                }
-                else if self.focus == Focus::Local {
-                    if let Some(super::state::LocalItem::File(t)) = self.local_items.get(self.local_selected) {
-                        track_to_save = Some(t.clone());
-                    }
-                }
-
-                if track_to_save.is_none() {
-                    track_to_save = self.current.clone();
-                }
+                let track_to_save = self
+                    .selected_track()
+                    .or_else(|| self.current.clone());
 
                 if let Some(t) = track_to_save {
                     self.picker.items.clear();
@@ -828,27 +829,7 @@ impl App {
             }
             
             KeyCode::Char('Z') => {
-
-                let track = match self.focus {
-                    Focus::Results => self.results.get(self.selected).cloned(),
-
-                    Focus::Local => match self.local_items.get(self.local_selected) {
-                        Some(LocalItem::File(t)) => Some(t.clone()),
-                        _ => None,
-                    },
-
-                    Focus::Saved => match self.get_saved_items().get(self.saved_selected) {
-                        Some(SavedItem::Track { track, .. }) => Some(track.clone()),
-                        _ => None,
-                    },
-
-                    Focus::Recommendations => self.recommendations
-                        .items
-                        .get(self.recommendations.selected)
-                        .map(|r| r.track.clone()),
-                };
-
-                if let Some(track) = track {
+                if let Some(track) = self.selected_track() {
                     if self.queue.iter().any(|t| t.id == track.id) {
                         self.set_temp_status("Трек уже находится в очереди", 3);
                     } else {
@@ -858,18 +839,7 @@ impl App {
             }
 
             KeyCode::Char('g') => {
-                let selected_track = match self.focus {
-                    Focus::Results => self.results.get(self.selected).cloned(),
-                    Focus::Local => match self.local_items.get(self.local_selected) {
-                        Some(LocalItem::File(t)) => Some(t.clone()),
-                        _ => None,
-                    },
-                    Focus::Saved => match self.get_saved_items().get(self.saved_selected) {
-                        Some(SavedItem::Track { track, .. }) => Some(track.clone()),
-                        _ => None,
-                    },
-                    Focus::Recommendations => self.recommendations.items.get(self.recommendations.selected).map(|r| r.track.clone()),
-                };
+                let selected_track = self.selected_track();
 
                 if let Some(track) = selected_track {
                     let source = match self.focus {
@@ -899,15 +869,10 @@ impl App {
 
             KeyCode::Char('D') => {
                 if self.download_rx.is_none() {
-                    let to_dl = match self.focus {
-                        Focus::Results => self.results.get(self.selected).cloned(),
-                        Focus::Saved => match self.get_saved_items().get(self.saved_selected) {
-                            Some(SavedItem::Track { track, .. }) => Some(track.clone()),
-                            _ => None,
-                        },
-                        Focus::Local => self.current.clone(),
-                        Focus::Recommendations => self.recommendations.items.get(self.recommendations.selected).map(|r| r.track.clone()),
-                    };
+                    let to_dl = self
+                        .selected_track()
+                        .or_else(|| self.current.clone());
+
                     if let Some(t) = to_dl {
                         if t.local_path.is_none() {
                             self.picker.items.clear();
@@ -959,26 +924,7 @@ impl App {
             }
 
             KeyCode::Char('z') => {
-                let track = match self.focus {
-                    Focus::Results => self.results.get(self.selected).cloned(),
-
-                    Focus::Local => match self.local_items.get(self.local_selected) {
-                        Some(LocalItem::File(t)) => Some(t.clone()),
-                        _ => None,
-                    },
-
-                    Focus::Saved => match self.get_saved_items().get(self.saved_selected) {
-                        Some(SavedItem::Track { track, .. }) => Some(track.clone()),
-                        _ => None,
-                    },
-
-                    Focus::Recommendations => self.recommendations
-                        .items
-                        .get(self.recommendations.selected)
-                        .map(|r| r.track.clone()),
-                };
-
-                if let Some(track) = track {
+                if let Some(track) = self.selected_track() {
                     if self.queue.iter().any(|t| t.id == track.id) {
                         self.queue.retain(|t| t.id != track.id);
                         self.set_temp_status(
@@ -1170,13 +1116,36 @@ impl App {
             }
         }
     }
+
+    pub fn selected_track(&self) -> Option<Track> {
+        match self.focus {
+            Focus::Results => self.results.get(self.selected).cloned(),
+
+            Focus::Local => match self.local_items.get(self.local_selected) {
+                Some(LocalItem::File(t)) => Some(t.clone()),
+                _ => None,
+            },
+
+            Focus::Saved => match self.get_saved_items().get(self.saved_selected) {
+                Some(SavedItem::Track { track, .. }) => Some(track.clone()),
+                _ => None,
+            },
+
+            Focus::Recommendations => self
+                .recommendations
+                .items
+                .get(self.recommendations.selected)
+                .map(|r| r.track.clone()),
+        }
+    }
+
 }
 
 pub fn parse_time(input: &str) -> Option<f64> {
-        let parts: Vec<&str> = input.split(':').collect();
-        match parts.len() {
-            1 => parts[0].parse::<f64>().ok(),
-            2 => Some(parts[0].parse::<f64>().ok()? * 60.0 + parts[1].parse::<f64>().ok()?),
-            _ => None,
-        }
+    let parts: Vec<&str> = input.split(':').collect();
+    match parts.len() {
+        1 => parts[0].parse::<f64>().ok(),
+        2 => Some(parts[0].parse::<f64>().ok()? * 60.0 + parts[1].parse::<f64>().ok()?),
+        _ => None,
     }
+}
