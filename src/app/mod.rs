@@ -44,6 +44,7 @@ pub struct App {
     pub consecutive_errors: usize,
     pub queue: std::collections::VecDeque<Track>,
     pub retry_count: u32,
+    pub track_started_at: Option<std::time::Instant>,
 
     // 3. Поиск и локальные файлы
     pub results: Vec<Track>,
@@ -222,7 +223,7 @@ impl App {
 
             cover_state: CoverState::None,
             cover_image: None,
-            cover_rx: None,
+            cover_rx: None,track_started_at: None,
         };
         
         app.refresh_local();
@@ -261,11 +262,14 @@ impl App {
     pub fn run<B: Backend>(&mut self, terminal: &mut Terminal<B>) -> io::Result<()> {
         loop {
             self.tick += 1;
-
+            
             let stalled = self.current.is_some()
                 && !self.paused
                 && !self.last_eof
-                && self.time_pos < 0.3;
+                && self.time_pos < 0.3
+                && self.track_started_at
+                    .map(|t| t.elapsed().as_secs_f64() > 5.0)   // grace-период 5 сек
+                    .unwrap_or(false);
 
             if stalled {
                 let start = *self.no_progress_since
@@ -350,10 +354,24 @@ impl App {
                     }
                 }
 
-                let is_ended = s.eof_reached || (self.duration > 0.0 && self.time_pos >= self.duration - 0.5);
-                if is_ended && !self.last_eof && !self.paused {
-                    drop(s); self.handle_track_end();
-                } else if !is_ended { self.last_eof = false; }
+                let is_ended = {
+                    let flag_ended = s.track_ended || s.eof_reached;
+                    let time_ended = self.duration > 0.0 && self.time_pos >= self.duration - 0.5;
+                    // 1 сек grace-периода после старта трека — чтобы не среагировать
+                    // на "хвост" старого end-file, прилетевший после play_track.
+                    let after_grace = self.track_started_at
+                        .map(|t| t.elapsed().as_secs_f64() > 1.0)
+                        .unwrap_or(true);
+                    (flag_ended && after_grace) || (!self.paused && time_ended)
+                };
+
+                if is_ended && !self.last_eof && (!self.paused || s.track_ended) {
+                    drop(s);
+                    self.handle_track_end();
+                } else if !is_ended {
+                    self.last_eof = false;
+                }
+
             }
 
             if self.time_pos > 1.0 && !self.paused && self.duration > 1.0 {

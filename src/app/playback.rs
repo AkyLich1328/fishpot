@@ -294,6 +294,7 @@ impl App {
         self.time_pos = 0.0;
         self.duration = 0.0;
         self.pending_seek = None;
+        self.track_started_at = Some(std::time::Instant::now());
 
         if let Some(tx) = &self.mpris_update_tx {
             let artist = t.artist
@@ -369,6 +370,8 @@ impl App {
             let img = crate::services::cover::load_image(&t_bg);
             let _ = tx.send(img);
         });
+
+        
 
         Ok(())
     }

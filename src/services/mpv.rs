@@ -15,6 +15,7 @@ pub struct PlayerStatus {
     pub duration: f64,
     pub paused: bool,
     pub eof_reached: bool,
+    pub track_ended: bool,
     pub error_occurred: bool,
 }
 
@@ -88,6 +89,7 @@ impl Mpv {
             duration: 0.0,
             paused: false,
             eof_reached: false,
+            track_ended: false,
             error_occurred: false,
         }));
 
@@ -104,26 +106,39 @@ impl Mpv {
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
                     let mut s = status_clone.lock().unwrap();
                     match v["event"].as_str() {
-                        Some("property-change") => match v["name"].as_str().unwrap_or("") {
-                            "time-pos" => s.time_pos = v["data"].as_f64().unwrap_or(0.0),
-                            "duration" => s.duration = v["data"].as_f64().unwrap_or(0.0),
-                            "pause" => s.paused = v["data"].as_bool().unwrap_or(false),
-                            "eof-reached" => s.eof_reached = v["data"].as_bool().unwrap_or(false),
-                            _ => {}
-                        },
-                       Some("end-file") => {
-                            let reason = v["reason"].as_str().unwrap_or("");
-                            // reason=stop — это "loadfile replace", а не "трек закончился"
-                            // reason=redirect — внутренняя переадресация (не EOF)
-                            if reason == "eof" || reason == "error" {
+                       Some("property-change") => match v["name"].as_str().unwrap_or("") {
+                        "time-pos" => s.time_pos = v["data"].as_f64().unwrap_or(0.0),
+                        "duration" => s.duration = v["data"].as_f64().unwrap_or(0.0),
+                        "pause" => s.paused = v["data"].as_bool().unwrap_or(false),
+                        // Не сбрасываем при false — иначе mpv при уходе в idle затрёт наш EOF-флаг
+                        "eof-reached" => {
+                            if v["data"].as_bool().unwrap_or(false) {
                                 s.eof_reached = true;
-                            }
-                            if reason == "error" {
-                                s.error_occurred = true;
+                                s.track_ended = true;
                             }
                         }
-                        Some("start-file") => s.eof_reached = false,
                         _ => {}
+                    },
+                    Some("end-file") => {
+                        let reason = v["reason"].as_str().unwrap_or("");
+                        match reason {
+                            "eof" => {
+                                s.track_ended = true;
+                                s.eof_reached = true;
+                            }
+                            "error" => {
+                                s.error_occurred = true;
+                                s.track_ended = true;
+                            }
+                            _ => {}   // "stop" (loadfile replace), "redirect", "quit" — не конец трека
+                        }
+                    }
+                    Some("start-file") => {
+                        s.track_ended = false;
+                        s.eof_reached = false;
+                        s.error_occurred = false;
+                    }
+                    _ => {}
                     }
                 }
             }
@@ -172,7 +187,10 @@ impl Mpv {
     pub fn reset_eof(&self) {
         if let Ok(mut s) = self.status.lock() {
             s.eof_reached = false;
+            s.track_ended = false;
             s.error_occurred = false;
+            s.time_pos = 0.0;
+            s.duration = 0.0;
         }
     }
 
